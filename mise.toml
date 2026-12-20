@@ -1,0 +1,10 @@
+[tools]
+node = "24"
+[tasks.setup]
+run = "npm ci"
+[tasks.check]
+run = "npm run check"
+[tasks.test]
+run = "npm test"
+[tasks.build]
+run = "npm run build"
