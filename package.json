@@ -2,6 +2,7 @@
   "name": "@ashlarjs/motion",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@12.7.0",
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {
@@ -9,7 +10,7 @@
     "test": "node --test test/*.test.mjs",
     "build": "vite build example",
     "dev": "vite example",
-    "render": "npm run build && hyperframes render example/dist --output example/demo.mp4"
+    "render": "pnpm run build && hyperframes render example/dist --output example/demo.mp4"
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.1",

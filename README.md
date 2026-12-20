@@ -4,18 +4,18 @@ Write frame-driven video scenes in SolidJS 2. Preview them with Vite and export 
 
 ## Run the example
 
-Use Node 24, npm, Chrome and FFmpeg. The first render may download a headless browser.
+Use Node 24, pnpm 12.7.0, Chrome and FFmpeg. The first render may download a headless browser.
 
 ```sh
-npm ci
-npm run check
-npm test
-npm run dev
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm test
+pnpm run dev
 # In another shell
-npm run render
+pnpm run render
 ```
 
-The rendered file is `example/demo.mp4`. See [the entry point](example/main.tsx) and [the HTML stage](example/index.html). The same tasks are available via mise for setup, check, test and build.
+The rendered file is `example/demo.mp4`. See [the entry point](example/main.tsx) and [the HTML stage](example/index.html). The same tasks are available via mise for setup, check, test, build, dev and render.
 
 ## Author a scene
 
@@ -30,7 +30,7 @@ function Dot() {
 }
 ```
 
-- Link this checkout as a local dependency. Compile the TypeScript and TSX sources with the Solid 2 Vite plugin and deduplicate solid-js and @solidjs/web. No npm release is required.
+- Link this checkout as a local dependency. Compile the TypeScript and TSX sources with the Solid 2 Vite plugin and deduplicate solid-js and @solidjs/web. No registry release is required.
 - Create one timeline per stage with `createTimeline({width, height, fps, durationInFrames})`. Use positive integer values. Spread the returned object on `Composition`. Keep dimensions, FPS and duration in the HTML metadata in sync. HTML duration is measured in seconds.
 - `Sequence` uses an inclusive start frame and exclusive end. Its children read a local frame accessor starting at zero. Nest sequences to offset groups.
 - `timeline.seek(seconds)` rounds to the nearest frame, clamps to the clip and flushes Solid updates. Derive every visual from that frame. Renderers may visit frames out of order.

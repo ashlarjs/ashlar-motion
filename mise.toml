@@ -1,10 +1,21 @@
 [tools]
 node = "24"
+pnpm = "12.7.0"
+
 [tasks.setup]
-run = "npm ci"
+run = "pnpm install --frozen-lockfile"
+
 [tasks.check]
-run = "npm run check"
+run = "pnpm run check"
+
 [tasks.test]
-run = "npm test"
+run = "pnpm test"
+
 [tasks.build]
-run = "npm run build"
+run = "pnpm run build"
+
+[tasks.dev]
+run = "pnpm run dev"
+
+[tasks.render]
+run = "pnpm run render"
