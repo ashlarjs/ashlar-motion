@@ -1,63 +1,81 @@
 # Ashlar Motion
 
-Write frame-driven video scenes in SolidJS 2. Preview them with Vite and export MP4 with HyperFrames. This is an early source distribution for Solid projects, tested against HyperFrames 0.10.56.
+Make videos with SolidJS 2. Write scenes as components, play them in the browser, and render MP4, WebM or PNG with one command. The renderer needs Node and Chrome. It does not need FFmpeg.
+
+This is an early source distribution. It has been tested on macOS with Chrome 159.
 
 ## Run the example
 
-Use Node 24, pnpm 12.7.0, Chrome and FFmpeg. The first render may download a headless browser.
+Use Node 24, pnpm 12.7.0 and Google Chrome.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm run check
-pnpm test
-pnpm run dev
-# In another shell
-pnpm run render
+pnpm run dev      # Play and scrub it in the browser
+pnpm run render   # Write example/demo.mp4
 ```
 
-The rendered file is `example/demo.mp4`. See [the entry point](example/main.tsx), [the scenes](example/scenes.tsx) and [the HTML stage](example/index.html). The same tasks are available via mise for setup, check, test, build, dev and render.
+See [the entry point](example/main.tsx) and [the scenes](example/scenes.tsx). `pnpm run check`, `pnpm test` and `pnpm run test:render` check the types, the timing code and real renders. The same tasks are available via mise.
 
-## Author a scene
+## Make a video
 
 ```tsx
-import { useCurrentFrame, interpolate, spring, useVideoConfig } from "@ashlarjs/motion"
+import { defineVideo, interpolate, startVideo, useCurrentFrame } from "@ashlarjs/motion"
 
 function Dot() {
   const frame = useCurrentFrame()
-  const { fps } = useVideoConfig()
-  return <circle cx={interpolate(frame(), [0, 60], [50, 590])}
-                 cy="180" r={40 * spring({ frame: frame(), fps })} />
+  return (
+    <svg width="640" height="360">
+      <circle cx={interpolate(frame(), [0, 59], [50, 590])} cy="180" r="40" />
+    </svg>
+  )
 }
+
+startVideo(
+  defineVideo({ fps: 30, width: 640, height: 360, durationInFrames: 60 }, () => <Dot />),
+)
 ```
 
-- Link this checkout as a local dependency. Compile the TypeScript and TSX sources with the Solid 2 Vite plugin and deduplicate solid-js and @solidjs/web. No registry release is required.
-- Create one timeline per stage with `createTimeline({width, height, fps, durationInFrames})`. Use positive integer values. Spread the returned object on `Composition`. Keep dimensions, FPS and duration in the HTML metadata in sync. HTML duration is measured in seconds.
-- `Sequence` uses an inclusive start frame and exclusive end. Its children read a local frame accessor starting at zero. Nest sequences to offset groups.
-- `timeline.seek(seconds)` rounds to the nearest frame, clamps to the clip and flushes Solid updates. Derive every visual from that frame. Renderers may visit frames out of order.
-- After mounting, use `preview(timeline)` in development or `connect(stage, timeline)` inside HyperFrames. Both return cleanup functions. Pass a second argument to preview or a third to connect to wait for a custom asset readiness promise. By default both wait for document fonts.
-- Set `data-no-timeline` on the stage. HyperFrames drives the registered frame source directly. Keep the preview branch behind a compile-time flag so wall-clock code stays out of production renders.
+Load that file from an `index.html` and build it with the Solid 2 Vite plugin. The built page is a player for anyone who opens it, and the renderer uses the same page. Set `base: "./"` in the Vite config so that it works from any folder.
 
-The runtime handles a single HTML stage per composition. Audio mixing, encoding and file management belong to the host. The frame adapter depends on HyperFrames' runtime and should be re-tested on upgrades.
+Work out every visual from the current frame. Several pages capture frames at the same time and out of order, so timers, CSS animations and `Math.random()` give wrong results.
+
+Link this checkout as a local dependency, and deduplicate `solid-js` and `@solidjs/web` in Vite. It is not on npm yet.
+
+## Render
+
+```sh
+ashlar-motion render dist video.mp4
+ashlar-motion render dist video.webm --transparent
+ashlar-motion render dist cover.png --frame 45 --scale 2
+ashlar-motion render dist frames            # A folder of PNG files
+ashlar-motion render dist ada.mp4 --props '{"name":"Ada"}'
+```
+
+Read props in the video with `getInputProps({ name: "World" })`. They can also set the size and length. Run `ashlar-motion --help` for every option.
+
+From Node, `import { render } from "@ashlarjs/motion/renderer"` takes the same options and reports progress.
+
+MP4 uses H.264, which Google Chrome can encode but some Chromium builds cannot. WebM uses VP9.
 
 ## Build with scenes
 
-`Series` plays scenes back to back. `overlap` starts a scene before the previous one ends, which leaves room for a transition. `layoutSeries` returns the total length, so the timeline can follow the scenes:
+`Series` plays scenes back to back. `overlap` starts a scene before the previous one ends, which leaves room for a transition. `layoutSeries` returns the total length, so the video can follow its scenes:
 
 ```tsx
 const scenes: Scene[] = [
   { durationInFrames: 76, render: () => <Title /> },
   { durationInFrames: 90, overlap: 18, render: () => <Chart /> },
 ]
-const timeline = createTimeline({
-  fps: 30, width: 1280, height: 720,
-  durationInFrames: layoutSeries(scenes).durationInFrames,
-})
-// Inside the Composition
-<Series scenes={scenes} />
+const { durationInFrames } = layoutSeries(scenes)
+
+defineVideo({ fps: 30, width: 1280, height: 720, durationInFrames }, () => (
+  <Series scenes={scenes} />
+))
 ```
 
 Later scenes paint over earlier ones. An overlap cannot be longer than either scene it joins.
 
+- `Sequence` shows its children from one frame for a number of frames. Their clock starts at zero.
 - `Loop` restarts its children's clock every `durationInFrames`. Set `times` to stop after a number of repetitions.
 - `Freeze` holds its children on one `frame`.
 - `useDuration()` returns an accessor for the length of the nearest `Sequence`, `Series` scene or `Loop`. Use it to time exits.
@@ -66,15 +84,32 @@ Later scenes paint over earlier ones. An overlap cannot be longer than either sc
 
 - `interpolate(frame(), [0, 20, 60], [0, 1, 0], easeOut)` takes two or more keyframes. The ease applies to each segment, and the value holds before the first and after the last.
 - `interpolateColors` does the same for CSS colors, including custom properties. It returns a `color-mix()` value.
+- `spring({ frame: frame(), fps })` moves from 0 to 1 with a natural settle.
 - The eases are `linear`, `easeIn`, `easeOut`, `easeInOut` and `easeOutBack`. `cubicBezier(x1, y1, x2, y2)` makes your own, with the same curve as CSS.
-- `random(seed)` returns the same number from 0 up to 1 for a seed every time. `Math.random()` would change between frames.
+- `random(seed)` returns the same number from 0 up to 1 for a seed every time.
 
-## Scrub the preview
+## Use media
 
 ```tsx
-const player = createPlayer(timeline)
-render(() => <PreviewControls player={player} />, document.getElementById("controls")!)
-player.play()
+<Image src="photo.jpg" />
+<Clip src="screen.mp4" trimStart={2} muted />
+<Sound src="music.mp3" volume={(frame) => interpolate(frame, [0, 30], [0, 1])} />
 ```
 
-Mount the controls outside the stage and only in development. Space plays or pauses, the arrow keys step one frame, Shift with an arrow steps ten, and Home and End jump to either end.
+- `Image` is loaded before its frame is captured.
+- `Clip` draws the exact picture for each frame, and includes its sound. `trimStart` is in seconds.
+- `Sound` plays from the start of the nearest `Sequence`, scene or `Loop`.
+
+For your own loading work, call `const release = holdFrame("map tiles")`, then `release()` when the frame is ready. A frame that takes longer than `--timeout` stops the render and names what it was waiting for.
+
+Files on other sites must allow cross-origin requests.
+
+## Play it in an app
+
+```tsx
+import { Player } from "@ashlarjs/motion"
+
+<Player video={video} autoplay />
+```
+
+The player scales to its container. Space plays or pauses, the arrow keys step one frame, Shift with an arrow steps ten, and Home and End jump to either end. Pass `controls={false}` to hide the bar.

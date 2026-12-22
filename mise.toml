@@ -11,6 +11,9 @@ run = "pnpm run check"
 [tasks.test]
 run = "pnpm test"
 
+[tasks.test-render]
+run = "pnpm run test:render"
+
 [tasks.build]
 run = "pnpm run build"
 

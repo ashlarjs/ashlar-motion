@@ -3,7 +3,7 @@ import type { VideoConfig } from "./time.ts";
 
 type Timeline = { frame: Accessor<number>; config: VideoConfig; seek: (seconds: number) => void };
 
-/** Wall-clock playback for development. It loops, and starts paused until `play()`. */
+/** Wall-clock playback in a browser. It loops, and starts paused until `play()`. */
 export function createPlayer(timeline: Timeline) {
   const { fps, durationInFrames } = timeline.config;
   const [playing, setPlaying] = createSignal(false);

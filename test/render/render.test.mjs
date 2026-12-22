@@ -1,0 +1,181 @@
+import { after, before, describe as group, test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build } from "vite";
+import solid from "@solidjs/vite-plugin";
+import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
+import { render } from "../../renderer/index.mjs";
+import { findBrowser, launch } from "../../renderer/browser.mjs";
+
+const fixture = new URL("./fixture", import.meta.url).pathname;
+let input, browser, page;
+const at = (name) => join(input, name);
+const make = (output, props, options) =>
+  render({ input, output: at(output), props, workers: 2, ...options });
+
+/** A tone in 16-bit mono WAV. */
+function tone(seconds, rate = 48000) {
+  const samples = Math.round(seconds * rate);
+  const file = Buffer.alloc(44 + samples * 2);
+  file.write("RIFF", 0);
+  file.writeUInt32LE(36 + samples * 2, 4);
+  file.write("WAVEfmt ", 8);
+  file.writeUInt32LE(16, 16);
+  file.writeUInt16LE(1, 20);
+  file.writeUInt16LE(1, 22);
+  file.writeUInt32LE(rate, 24);
+  file.writeUInt32LE(rate * 2, 28);
+  file.writeUInt16LE(2, 32);
+  file.writeUInt16LE(16, 34);
+  file.write("data", 36);
+  file.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++)
+    file.writeInt16LE(Math.round(Math.sin((i / rate) * 440 * 2 * Math.PI) * 16000), 44 + i * 2);
+  return file;
+}
+/** Colors at some points of a picture, as [r, g, b, a]. */
+async function pixels(file, points) {
+  const url = `data:image/png;base64,${(await readFile(file)).toString("base64")}`;
+  return page.run(
+    async (url, points) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      context.drawImage(image, 0, 0);
+      return points.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]);
+    },
+    url,
+    points,
+  );
+}
+async function shownNumber(file) {
+  const bits = await pixels(file, [0, 1, 2, 3, 4, 5].map((bit) => [bit * 26 + 13, 45]));
+  return bits.reduce((sum, [red], bit) => sum + (red > 128 ? 1 << bit : 0), 0);
+}
+async function describe(file) {
+  const media = new Input({
+    source: new BufferSource(await readFile(file)),
+    formats: ALL_FORMATS,
+  });
+  const video = await media.getPrimaryVideoTrack();
+  const audio = await media.getPrimaryAudioTrack();
+  return {
+    frames: (await video.computePacketStats()).packetCount,
+    video: await video.getCodec(),
+    audio: audio && (await audio.getCodec()),
+    seconds: await media.computeDuration(),
+  };
+}
+
+before(async () => {
+  input = await mkdtemp(join(tmpdir(), "ashlar-motion-test-"));
+  await build({
+    root: fixture,
+    base: "./",
+    logLevel: "error",
+    plugins: [solid()],
+    resolve: { dedupe: ["solid-js", "@solidjs/web"] },
+    build: { outDir: input },
+  });
+  await writeFile(at("tone.wav"), tone(3));
+  browser = await launch(findBrowser());
+  page = await browser.openPage("about:blank");
+  await Promise.all([make("count.mp4"), make("picture.png", { mode: "color" })]);
+});
+after(async () => {
+  await browser?.close();
+  await rm(input, { recursive: true, force: true });
+});
+
+group("render", { concurrency: 3 }, () => {
+test("writes every frame of an MP4 at the right length", async () => {
+  const { seconds, ...rest } = await describe(at("count.mp4"));
+  assert.deepEqual(rest, { frames: 40, video: "avc", audio: null });
+  assert.ok(Math.abs(seconds - 2) < 0.01);
+});
+
+test("captures the same pictures with one page or several", async () => {
+  await make("one", {}, { workers: 1 });
+  await make("four", {}, { workers: 4 });
+  const names = await readdir(at("one"));
+  assert.equal(names.length, 40);
+  for (const name of names)
+    assert.ok((await readFile(join(at("one"), name))).equals(await readFile(join(at("four"), name))));
+  assert.equal(await shownNumber(join(at("four"), "37.png")), 37);
+});
+
+test("clips show the exact source frame", async () => {
+  // Frame 5 is the start of the sequence, and the trim skips 0.25s: five more frames.
+  await make("clip", { mode: "clip", media: "count.mp4" });
+  for (const frame of [5, 6, 17, 30, 34])
+    assert.equal(await shownNumber(join(at("clip"), `${String(frame).padStart(2, "0")}.png`)), frame);
+});
+
+test("sound starts, fades and stops on the right frames", async () => {
+  const result = await make("sound.mp4", { mode: "sound", media: "tone.wav" });
+  assert.equal(result.sound, true);
+  assert.ok((await describe(at("sound.mp4"))).audio);
+  const levels = await page.run(
+    async (data) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      const context = new OfflineAudioContext(1, 1, 48000);
+      const samples = (await context.decodeAudioData(bytes.buffer)).getChannelData(0);
+      return [0.25, 0.42, 0.55, 0.9, 1.1, 1.4, 1.6].map((second) => {
+        const part = samples.subarray(second * 48000, second * 48000 + 2400);
+        return Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length);
+      });
+    },
+    (await readFile(at("sound.mp4"))).toString("base64"),
+  );
+  const loud = 16000 / 32768 / Math.SQRT2;
+  const expected = [0, 0, loud, loud, loud / 4, loud / 4, 0];
+  levels.forEach((level, i) => assert.ok(Math.abs(level - expected[i]) < 0.02, `${levels}`));
+});
+
+test("keeps colors in PNG and in MP4", async () => {
+  await make("color.mp4", { mode: "color" });
+  await make("color.png", { mode: "color" });
+  await make("recolor.png", { mode: "clip", media: "color.mp4" }, { frame: 10 });
+  assert.deepEqual(await pixels(at("color.png"), [[80, 45]]), [[200, 40, 90, 255]]);
+  const [[r, g, b]] = await pixels(at("recolor.png"), [[80, 45]]);
+  for (const [got, want] of [[r, 200], [g, 40], [b, 90]])
+    assert.ok(Math.abs(got - want) <= 4, `${[r, g, b]}`);
+});
+
+test("keeps transparency in PNG and WebM", async () => {
+  const options = { transparent: true };
+  await make("clear.png", { mode: "clear" }, options);
+  const points = [[40, 45], [120, 45]];
+  const [solid, empty] = await pixels(at("clear.png"), points);
+  assert.deepEqual([solid[3], empty[3]], [255, 0]);
+  await make("clear.webm", { mode: "clear" }, options);
+  await make("reclear.png", { mode: "clip", media: "clear.webm" }, { ...options, frame: 10 });
+  const [kept, gone] = await pixels(at("reclear.png"), points);
+  assert.ok(kept[3] > 250 && gone[3] < 5, `${kept} ${gone}`);
+});
+
+test("waits for images, and scales the output", async () => {
+  await make("four-up.png", { mode: "image", media: "picture.png" }, { scale: 2 });
+  assert.deepEqual(await pixels(at("four-up.png"), [[300, 170]]), [[200, 40, 90, 255]]);
+});
+
+test("props can change the length, and a range renders part of it", async () => {
+  await make("part.webm", { length: 60 }, { from: 45, to: 59 });
+  assert.equal((await describe(at("part.webm"))).frames, 15);
+});
+
+test("reports what went wrong and leaves no broken file", async () => {
+  const media = "missing.file";
+  await assert.rejects(make("x.mp4", { mode: "sound", media }), /Could not load sound .*missing/);
+  await assert.rejects(make("x.mp4", { mode: "clip", media }), /Could not play clip missing/);
+  await assert.rejects(make("x.mp4", { mode: "image", media }), /Could not load image missing/);
+  await assert.rejects(make("x.mp4", { mode: "broken" }), /scene exploded/);
+  await assert.rejects(make("x.mp4", { mode: "stuck" }, { timeout: 300 }), /a slow chart/);
+  await assert.rejects(make("x.mp4", {}, { from: 0, to: 40 }), /0 to 39/);
+  await assert.rejects(make("x.mp4", {}, { transparent: true }), /no transparency/);
+  assert.deepEqual((await readdir(input)).filter((name) => name.startsWith("x.")), []);
+});
+});

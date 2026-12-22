@@ -5,6 +5,12 @@ import { layoutSeries, localFrame, loopFrame, type SceneTiming, type VideoConfig
 const Clock = createContext<Accessor<number>>();
 const Config = createContext<VideoConfig>();
 const Duration = createContext<Accessor<number>>();
+type Root = { frame: Accessor<number>; playing: Accessor<boolean> };
+const Root = createContext<Root>();
+const Frozen = createContext(false);
+/** Composition-wide clock state, for media that must follow it. */
+export const useRoot = () => useContext(Root);
+export const useFrozen = () => useContext(Frozen);
 export const useCurrentFrame = () => useContext(Clock);
 export const useVideoConfig = () => useContext(Config);
 /** Length in frames of the nearest Sequence, Series scene or Loop, or of the whole composition. */
@@ -13,14 +19,18 @@ export const useDuration = () => useContext(Duration);
 export function Composition(props: {
   frame: Accessor<number>;
   config: VideoConfig;
+  /** Whether a player is running. Sounds stay silent without it. */
+  playing?: Accessor<boolean>;
   children: JSX.Element;
 }) {
   return (
-    <Config value={props.config}>
-      <Duration value={() => props.config.durationInFrames}>
-        <Clock value={props.frame}>{props.children}</Clock>
-      </Duration>
-    </Config>
+    <Root value={{ frame: () => props.frame(), playing: () => props.playing?.() ?? false }}>
+      <Config value={props.config}>
+        <Duration value={() => props.config.durationInFrames}>
+          <Clock value={props.frame}>{props.children}</Clock>
+        </Duration>
+      </Config>
+    </Root>
   );
 }
 
@@ -84,7 +94,11 @@ export function Loop(props: { durationInFrames: number; times?: number; children
   );
 }
 
-/** Holds its children on one frame. */
+/** Holds its children on one frame. Sounds inside it do not play. */
 export function Freeze(props: { frame: number; children: JSX.Element }) {
-  return <Clock value={() => props.frame}>{props.children}</Clock>;
+  return (
+    <Frozen value={true}>
+      <Clock value={() => props.frame}>{props.children}</Clock>
+    </Frozen>
+  );
 }

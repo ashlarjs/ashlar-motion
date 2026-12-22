@@ -1,0 +1,55 @@
+import {
+  Clip,
+  Image,
+  Sequence,
+  Sound,
+  defineVideo,
+  getInputProps,
+  holdFrame,
+  startVideo,
+  useCurrentFrame,
+} from "../../../src/index.ts";
+
+const props = getInputProps({ mode: "count", media: "", length: 40 });
+const config = { fps: 20, width: 160, height: 90, durationInFrames: props.length };
+
+/** Shows the frame number as six black or white blocks, which survive compression. */
+function Count() {
+  const frame = useCurrentFrame();
+  return (
+    <div style={{ display: "flex", height: "90px", background: "#000" }}>
+      {[0, 1, 2, 3, 4, 5].map((bit) => (
+        <div style={{ width: "26px", background: (frame() >> bit) & 1 ? "#fff" : "#000" }} />
+      ))}
+    </div>
+  );
+}
+const size = { display: "block", width: "160px", height: "90px" };
+
+const scenes: Record<string, () => any> = {
+  count: Count,
+  clip: () => (
+    <Sequence from={5} durationInFrames={30}>
+      <Clip src={props.media} trimStart={0.25} style={size} />
+    </Sequence>
+  ),
+  sound: () => (
+    <>
+      <Count />
+      <Sequence from={10} durationInFrames={20}>
+        <Sound src={props.media} volume={(frame) => (frame < 10 ? 1 : 0.25)} />
+      </Sequence>
+    </>
+  ),
+  image: () => <Image src={props.media} style={size} />,
+  color: () => <div style={{ ...size, background: "rgb(200 40 90)" }} />,
+  clear: () => <div style={{ width: "80px", height: "90px", background: "rgb(200 40 90)" }} />,
+  stuck: () => {
+    holdFrame("a slow chart");
+    return null;
+  },
+  broken: () => {
+    throw new Error("scene exploded");
+  },
+};
+startVideo(defineVideo(config, scenes[props.mode]!));

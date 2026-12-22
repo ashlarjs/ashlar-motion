@@ -1,4 +1,3 @@
-import { onCleanup } from "solid-js";
 import type { Player } from "./player.ts";
 
 const button = {
@@ -11,20 +10,19 @@ const button = {
 };
 
 /**
- * Play, scrub and step a composition. Mount it outside the stage, in development only.
  * Space plays or pauses, arrows step one frame (ten with Shift), Home and End jump.
+ * Attach it to the window for a page that is only a video, or to an element inside an app.
  */
-export function PreviewControls(props: { player: Player }) {
-  const { player } = props;
-  const { frame, config } = player.timeline;
-  const last = config.durationInFrames - 1;
-
-  function onKeyDown(event: KeyboardEvent) {
+export function playerKeys(player: Player) {
+  const last = player.timeline.config.durationInFrames - 1;
+  return (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     // Buttons already answer to Space; text fields need every key.
     const slider = target?.matches?.("[data-motion-scrubber]");
-    if (!slider && target?.closest?.("input, textarea, select, button, [contenteditable]")) return;
+    const button = event.key === " " && target?.closest?.("button");
+    if (button || (!slider && target?.closest?.("input, textarea, select, [contenteditable]")))
+      return;
     const distance = event.shiftKey ? 10 : 1;
     if (event.key === " ") player.toggle();
     else if (event.key === "ArrowLeft") player.step(-distance);
@@ -33,14 +31,18 @@ export function PreviewControls(props: { player: Player }) {
     else if (event.key === "End") player.step(last);
     else return;
     event.preventDefault();
-  }
-  window.addEventListener("keydown", onKeyDown);
-  onCleanup(() => window.removeEventListener("keydown", onKeyDown));
+  };
+}
 
+/** Play button, scrub bar and frame counter. */
+export function PlayerControls(props: { player: Player }) {
+  const { player } = props;
+  const { frame, config } = player.timeline;
+  const last = config.durationInFrames - 1;
   return (
     <div
       role="group"
-      aria-label="Preview controls"
+      aria-label="Video controls"
       style={{
         display: "flex",
         "align-items": "center",
