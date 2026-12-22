@@ -37,6 +37,8 @@ startVideo(
 
 Load that file from an `index.html` and build it with the Solid 2 Vite plugin. The built page is a player for anyone who opens it, and the renderer uses the same page. Set `base: "./"` in the Vite config so that it works from any folder.
 
+Load your own web fonts when the video must look the same on every computer. System fonts such as `system-ui` differ.
+
 Work out every visual from the current frame. Several pages capture frames at the same time and out of order, so timers, CSS transitions and `Math.random()` give wrong results. For CSS animations and libraries such as GSAP, see [Use other animations](#use-other-animations).
 
 Link this checkout as a local dependency, and deduplicate `solid-js` and `@solidjs/web` in Vite. It is not on npm yet.
@@ -57,7 +59,7 @@ Read props in the video with `getInputProps({ name: "World" })`. They can also s
 
 From Node, `import { render } from "@ashlarjs/motion/renderer"` takes the same options and reports progress.
 
-MP4 uses H.264, which Google Chrome can encode but some Chromium builds cannot. WebM uses VP9. ProRes and GIF have their own encoders here, so they work in any Chrome. A GIF plays at most 50 frames a second and has no sound; `--every 2` keeps every second frame.
+MP4 uses H.264, which Google Chrome can encode but some Chromium builds cannot. Its sound is AAC, or Opus where the browser has no AAC encoder, as in Chromium on Debian. Some players do not play Opus in an MP4. WebM uses VP9. ProRes and GIF have their own encoders here, so they work in any Chrome. A GIF plays at most 50 frames a second and has no sound; `--every 2` keeps every second frame.
 
 ## Build with scenes
 
