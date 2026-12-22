@@ -1,4 +1,5 @@
 import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   Loop,
   Sequence,
@@ -8,11 +9,13 @@ import {
   easeOutBack,
   interpolate,
   interpolateColors,
+  push,
   random,
   spring,
   useCurrentFrame,
   useDuration,
   useVideoConfig,
+  wipe,
   type Scene,
 } from "../src/index.ts";
 
@@ -23,13 +26,17 @@ const warm = "#ff8a4c";
 const violet = "#8f7bff";
 const sans = "system-ui, sans-serif";
 
-/** A full-frame background that wipes in from the right over its overlap. */
-function Backdrop(props: { color: string; wipe?: number }) {
-  const frame = useCurrentFrame();
+/** A full-frame drawing on a plain background. */
+function Drawing(props: { background: string; children: JSX.Element }) {
   const { width, height } = useVideoConfig();
-  const x = () =>
-    props.wipe ? interpolate(frame(), [0, props.wipe], [width, 0], easeInOut) : 0;
-  return <rect x={x()} width={width} height={height} fill={props.color} />;
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      style={{ display: "block", width: "100%", height: "100%", background: props.background }}
+    >
+      {props.children}
+    </svg>
+  );
 }
 
 function Word(props: { text: string; x: number }) {
@@ -61,8 +68,7 @@ function Title() {
     { text: "by frame.", x: 732 },
   ];
   return (
-    <>
-      <Backdrop color={ground} />
+    <Drawing background={ground}>
       <g opacity={interpolate(frame(), [duration() - 14, duration() - 1], [1, 0], easeIn)}>
         <For each={words}>
           {(word, i) => (
@@ -80,7 +86,7 @@ function Title() {
           fill={interpolateColors(frame(), [28, 48, 68], [warm, violet, warm])}
         />
       </g>
-    </>
+    </Drawing>
   );
 }
 
@@ -94,8 +100,7 @@ const curves = [
 function Curves() {
   const frame = useCurrentFrame();
   return (
-    <>
-      <Backdrop color="#17151f" wipe={18} />
+    <Drawing background={"#17151f"}>
       <Sequence from={14} durationInFrames={76}>
         <For each={curves}>
           {(curve, i) => (
@@ -113,7 +118,7 @@ function Curves() {
           )}
         </For>
       </Sequence>
-    </>
+    </Drawing>
   );
 }
 
@@ -145,8 +150,7 @@ function Closing() {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   return (
-    <>
-      <Backdrop color={ground} wipe={18} />
+    <Drawing background={ground}>
       <For each={dots}>
         {(dot) => (
           <circle
@@ -174,12 +178,17 @@ function Closing() {
           @ashlarjs/motion
         </text>
       </Sequence>
-    </>
+    </Drawing>
   );
 }
 
 export const scenes: Scene[] = [
   { durationInFrames: 76, render: () => <Title /> },
-  { durationInFrames: 90, overlap: 18, render: () => <Curves /> },
-  { durationInFrames: 80, overlap: 18, render: () => <Closing /> },
+  { durationInFrames: 90, overlap: 18, transition: wipe(), render: () => <Curves /> },
+  {
+    durationInFrames: 80,
+    overlap: 18,
+    transition: push({ from: "bottom" }),
+    render: () => <Closing />,
+  },
 ];

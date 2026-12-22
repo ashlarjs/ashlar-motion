@@ -1,4 +1,5 @@
-import { Series, Sound, defineVideo, interpolate, layoutSeries, startVideo } from "../src/index.ts";
+import { Captions, Series, Sound, defineVideo, interpolate, layoutSeries, parseCaptions, startVideo } from "../src/index.ts";
+import captions from "./captions.vtt?raw";
 import { scenes } from "./scenes.tsx";
 
 startVideo(
@@ -12,9 +13,8 @@ startVideo(
     () => (
       <>
         <Sound src="score.wav" volume={(frame) => interpolate(frame, [180, 209], [1, 0])} />
-        <svg width="1280" height="720" style="display:block">
-          <Series scenes={scenes} />
-        </svg>
+        <Series scenes={scenes} />
+        <Captions captions={parseCaptions(captions)} />
       </>
     ),
   ),

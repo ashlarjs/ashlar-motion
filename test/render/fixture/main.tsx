@@ -1,11 +1,16 @@
 import {
+  Captions,
   Clip,
   Image,
   Sequence,
+  Series,
   Sound,
   defineVideo,
   getInputProps,
   holdFrame,
+  linear,
+  parseCaptions,
+  push,
   startVideo,
   useCurrentFrame,
 } from "../../../src/index.ts";
@@ -44,6 +49,26 @@ const scenes: Record<string, () => any> = {
   image: () => <Image src={props.media} style={size} />,
   color: () => <div style={{ ...size, background: "rgb(200 40 90)" }} />,
   clear: () => <div style={{ width: "80px", height: "90px", background: "rgb(200 40 90)" }} />,
+  push: () => (
+    <Series
+      scenes={[
+        { durationInFrames: 25, render: () => <div style={{ ...size, background: "#f00" }} /> },
+        {
+          durationInFrames: 25,
+          overlap: 10,
+          transition: push({ ease: linear }),
+          render: () => <div style={{ ...size, background: "#00f" }} />,
+        },
+      ]}
+    />
+  ),
+  captions: () => (
+    <Captions
+      captions={parseCaptions("00:00.500 --> 00:01.500\nSay <00:01.000>it\n")}
+      activeColor="#0f0"
+      style={{ background: "#00f" }}
+    />
+  ),
   stuck: () => {
     holdFrame("a slow chart");
     return null;

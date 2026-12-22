@@ -1,5 +1,8 @@
 export * from "./time.ts";
 export * from "./easing.ts";
+export * from "./transitions.ts";
+export * from "./captions.ts";
+export * from "./captions-view.tsx";
 export * from "./timeline.ts";
 export { createPlayer, type Player as PlayerHandle } from "./player.ts";
 export * from "./controls.tsx";

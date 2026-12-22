@@ -1,5 +1,6 @@
 import { createContext, useContext, For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { Transition } from "./transitions.ts";
 import { layoutSeries, localFrame, loopFrame, type SceneTiming, type VideoConfig } from "./time.ts";
 
 const Clock = createContext<Accessor<number>>();
@@ -61,22 +62,51 @@ export function Sequence(props: { from: number; durationInFrames: number; childr
   );
 }
 
-export type Scene = SceneTiming & { render: () => JSX.Element };
+export type Scene = SceneTiming & {
+  render: () => JSX.Element;
+  /** How this scene takes over from the previous one, during their `overlap`. */
+  transition?: Transition;
+};
 
 /** Plays scenes one after another. Later scenes paint over earlier ones while they overlap. */
 export function Series(props: { scenes: readonly Scene[] }) {
   const parent = useCurrentFrame();
-  const starts = () => layoutSeries(props.scenes).starts;
+  const starts = () => {
+    props.scenes.forEach(({ transition, overlap = 0, durationInFrames }, i) => {
+      if (transition && !overlap) throw new RangeError("A transition needs an overlap");
+      const next = props.scenes[i + 1];
+      if (transition && next?.transition && overlap + (next.overlap ?? 0) > durationInFrames)
+        throw new RangeError("A scene is too short for the transitions at both ends");
+    });
+    return layoutSeries(props.scenes).starts;
+  };
   return (
     <For each={props.scenes}>
-      {(scene, index) => (
-        <Span
-          frame={() => localFrame(parent(), starts()[index()] ?? 0, scene.durationInFrames)}
-          duration={() => scene.durationInFrames}
-        >
-          {scene.render()}
-        </Span>
-      )}
+      {(scene, index) => {
+        const start = () => starts()[index()] ?? 0;
+        const next = () => props.scenes[index() + 1];
+        const style = () => {
+          const at = parent() - start();
+          const enter = scene.transition?.enter;
+          if (enter && at < scene.overlap!) return enter(at / scene.overlap!);
+          const exit = next()?.transition?.exit;
+          const left = at - (scene.durationInFrames - (next()?.overlap ?? 0));
+          return exit && left >= 0 ? exit(left / next()!.overlap!) : {};
+        };
+        return (
+          <Span
+            frame={() => localFrame(parent(), start(), scene.durationInFrames)}
+            duration={() => scene.durationInFrames}
+          >
+            <Show
+              when={scene.transition || next()?.transition}
+              fallback={scene.render()}
+            >
+              <div style={{ position: "absolute", inset: "0", ...style() }}>{scene.render()}</div>
+            </Show>
+          </Span>
+        );
+      }}
     </For>
   );
 }

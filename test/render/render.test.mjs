@@ -162,6 +162,41 @@ test("waits for images, and scales the output", async () => {
   assert.deepEqual(await pixels(at("four-up.png"), [[300, 170]]), [[200, 40, 90, 255]]);
 });
 
+test("a push moves both scenes together", async () => {
+  // Halfway through the overlap, each scene fills half of the frame.
+  await make("push.png", { mode: "push" }, { frame: 20 });
+  assert.deepEqual(await pixels(at("push.png"), [[70, 45], [90, 45]]), [
+    [255, 0, 0, 255],
+    [0, 0, 255, 255],
+  ]);
+});
+
+test("captions appear on time and mark the spoken word", async () => {
+  await make("captions", { mode: "captions" }, { from: 9, to: 30 });
+  const seen = {};
+  for (const frame of [9, 10, 19, 20, 29, 30]) {
+    const url = `data:image/png;base64,${(await readFile(join(at("captions"), `${String(frame).padStart(2, "0")}.png`))).toString("base64")}`;
+    seen[frame] = await page.run(async (url) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, image.width, image.height);
+      const marked = [];
+      let box = false;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] < 40 && data[i + 1] < 40 && data[i + 2] > 200) box = true;
+        if (data[i] < 60 && data[i + 1] > 150) marked.push((i / 4) % image.width);
+      }
+      return { box, x: marked.length ? marked.reduce((a, b) => a + b) / marked.length : 0 };
+    }, url);
+  }
+  assert.deepEqual([9, 10, 29, 30].map((frame) => seen[frame].box), [false, true, true, false]);
+  assert.equal(seen[10].x, seen[19].x);
+  assert.ok(seen[10].x > 0 && seen[20].x > seen[19].x, JSON.stringify(seen));
+});
+
 test("props can change the length, and a range renders part of it", async () => {
   await make("part.webm", { length: 60 }, { from: 45, to: 59 });
   assert.equal((await describe(at("part.webm"))).frames, 15);

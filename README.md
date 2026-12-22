@@ -75,6 +75,14 @@ defineVideo({ fps: 30, width: 1280, height: 720, durationInFrames }, () => (
 
 Later scenes paint over earlier ones. An overlap cannot be longer than either scene it joins.
 
+Give a scene a `transition` to use the overlap for you:
+
+```tsx
+{ durationInFrames: 90, overlap: 18, transition: wipe({ from: "left" }), render: () => <Chart /> }
+```
+
+The transitions are `fade`, `slide`, `push`, `wipe` and `zoom`. `slide`, `push` and `wipe` take `from`, and all of them take `ease`. To write your own, return CSS for a progress from 0 to 1: `{ enter: (p) => ({ opacity: String(p) }) }`. Add `exit` to move the previous scene too. Transitions wrap each scene in a `div`, so put the `<svg>` inside the scene and not around the `Series`.
+
 - `Sequence` shows its children from one frame for a number of frames. Their clock starts at zero.
 - `Loop` restarts its children's clock every `durationInFrames`. Set `times` to stop after a number of repetitions.
 - `Freeze` holds its children on one `frame`.
@@ -99,6 +107,20 @@ Later scenes paint over earlier ones. An overlap cannot be longer than either sc
 - `Image` is loaded before its frame is captured.
 - `Clip` draws the exact picture for each frame, and includes its sound. `trimStart` is in seconds.
 - `Sound` plays from the start of the nearest `Sequence`, scene or `Loop`.
+
+## Add captions
+
+```tsx
+import file from "./captions.vtt?raw"
+
+<Captions captions={parseCaptions(file)} />
+```
+
+`parseCaptions` reads SRT and WebVTT. When the captions have word times, such as `One <00:01.500>two` in WebVTT, the spoken word is highlighted. Change its color with `activeColor`, and the text with `style` or `class`.
+
+`groupWords` turns a transcript with word times into captions of a readable length: `groupWords([{ text: "Hello", start: 0, end: 0.4 }], { maxCharacters: 32 })`. Start a word's text with a space when a space comes before it.
+
+## Load your own data
 
 For your own loading work, call `const release = holdFrame("map tiles")`, then `release()` when the frame is ready. A frame that takes longer than `--timeout` stops the render and names what it was waiting for.
 
