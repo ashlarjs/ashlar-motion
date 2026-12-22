@@ -238,6 +238,14 @@ test("other animation libraries are ready before the first capture", async () =>
   assert.equal((await bars(at("seek.png")))[0], 50);
 });
 
+test("Lottie follows the frame, in any order", async () => {
+  await make("lottie", { mode: "lottie" }, { workers: 3 });
+  for (const [frame, width] of [[0, 0], [5, 25], [10, 50], [19, 95], [30, 100]]) {
+    const [got] = await bars(join(at("lottie"), `${String(frame).padStart(2, "0")}.png`));
+    assert.ok(Math.abs(got - width) <= 1, `frame ${frame} is ${got} wide, not ${width}`);
+  }
+});
+
 test("GIF keeps the pictures and the length", async () => {
   const result = await make("count.gif", {}, { every: 3 });
   assert.equal(result.frames, 14);

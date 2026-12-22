@@ -2,7 +2,7 @@
 
 Make videos with SolidJS 2. Write scenes as components, play them in the browser, and render MP4, WebM, ProRes, GIF or PNG with one command. The renderer needs Node and Chrome. It does not need FFmpeg.
 
-This is an early source distribution. It has been tested on macOS with Chrome 159.
+This is an early source distribution. It has been tested on macOS with Chrome 159, and on Debian 12 with Chromium 156.
 
 ## Run the example
 
@@ -117,6 +117,21 @@ useSeek(() => {
   const timeline = gsap.timeline({ paused: true })
   timeline.fromTo(box, { x: 0 }, { x: 400, duration: 1 })
   return { seek: (seconds) => timeline.totalTime(seconds), dispose: () => timeline.kill() }
+})
+```
+
+Lottie works the same way, with `lottie-web`:
+
+```tsx
+useSeek(async () => {
+  const animation = lottie.loadAnimation({
+    container: box, animationData, autoplay: false, loop: false,
+  })
+  await new Promise((resolve) => animation.addEventListener("DOMLoaded", resolve))
+  return {
+    seek: (seconds) => animation.goToAndStop(seconds * 1000),
+    dispose: () => animation.destroy(),
+  }
 })
 ```
 

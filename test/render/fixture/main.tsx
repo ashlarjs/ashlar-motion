@@ -1,3 +1,4 @@
+import lottie from "lottie-web";
 import {
   Captions,
   Clip,
@@ -32,6 +33,40 @@ function Count() {
   );
 }
 const size = { display: "block", width: "160px", height: "90px" };
+
+/** A Lottie file: a red bar that grows from 0 to 100 pixels in one second. */
+const fixed = (k: unknown) => ({ a: 0, k });
+const growingBar = {
+  ...{ v: "5.7.0", fr: 20, ip: 0, op: 40, w: 160, h: 90, assets: [] },
+  layers: [
+    {
+      ...{ ty: 4, ind: 1, ip: 0, op: 40, st: 0, sr: 1 },
+      ks: {
+        ...{ o: fixed(100), r: fixed(0), p: fixed([0, 15, 0]), a: fixed([0, 0, 0]) },
+        s: {
+          a: 1,
+          k: [
+            { t: 0, s: [0, 100, 100], i: { x: [1], y: [1] }, o: { x: [0], y: [0] } },
+            { t: 20, s: [100, 100, 100] },
+          ],
+        },
+      },
+      shapes: [
+        {
+          ty: "gr",
+          it: [
+            { ty: "rc", d: 1, p: fixed([50, 0]), s: fixed([100, 30]), r: fixed(0) },
+            { ty: "fl", c: fixed([1, 0, 0, 1]), o: fixed(100), r: 1 },
+            {
+              ...{ ty: "tr", p: fixed([0, 0]), a: fixed([0, 0]), s: fixed([100, 100]) },
+              ...{ r: fixed(0), o: fixed(100), sk: fixed(0), sa: fixed(0) },
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 const scenes: Record<string, () => any> = {
   count: Count,
@@ -92,6 +127,24 @@ const scenes: Record<string, () => any> = {
       return { seek: (seconds) => (bar.style.width = `${seconds * 100}px`) };
     });
     return <div ref={bar} style={{ height: "30px", background: "#f00" }} />;
+  },
+  lottie: () => {
+    let box!: HTMLDivElement;
+    useSeek(async () => {
+      const animation = lottie.loadAnimation({
+        container: box,
+        renderer: "svg",
+        autoplay: false,
+        loop: false,
+        animationData: growingBar,
+      });
+      await new Promise((resolve) => animation.addEventListener("DOMLoaded", resolve));
+      return {
+        seek: (seconds) => animation.goToAndStop(seconds * 1000),
+        dispose: () => animation.destroy(),
+      };
+    });
+    return <div ref={box} style={size} />;
   },
   stuck: () => {
     holdFrame("a slow chart");

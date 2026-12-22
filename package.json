@@ -19,6 +19,7 @@
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.1",
     "@solidjs/web": "^2.0.5",
+    "lottie-web": "^5.13.0",
     "solid-js": "2.0.5",
     "typescript": "^6.0.0",
     "vite": "8.4.4"
