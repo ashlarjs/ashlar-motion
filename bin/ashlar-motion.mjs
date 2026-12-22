@@ -5,13 +5,15 @@ import { render } from "../renderer/index.mjs";
 
 const help = `Usage: ashlar-motion render <built folder> <output> [options]
 
-The output name decides the format: .mp4, .webm, .png (one frame), or a folder for a PNG sequence.
+The output name decides the format: .mp4, .webm, .mov (ProRes), .gif, .png (one frame), or a
+folder for a PNG sequence.
 
   --frame <n>          Frame for a .png (default 0)
   --from <n> --to <n>  Render part of the video; both frames are included
+  --every <n>          Keep one frame out of n, for a smaller .gif
   --scale <n>          Output size, such as 2 for double resolution
-  --quality <level>    low, medium, high (default) or max
-  --transparent        Keep transparency (.webm and PNG)
+  --quality <level>    low, medium, high (default) or max, for .mp4 and .webm
+  --transparent        Keep transparency (every format but .mp4)
   --props <json|file>  Values for getInputProps()
   --workers <n>        Pages that capture at the same time
   --timeout <ms>       Longest wait for one frame's media (default 30000)
@@ -22,7 +24,7 @@ try {
     allowPositionals: true,
     options: {
       ...Object.fromEntries(
-        ["frame", "from", "to", "scale", "quality", "props", "workers", "timeout", "browser"].map(
+        ["frame", "from", "to", "every", "scale", "quality", "props", "workers", "timeout", "browser"].map(
           (name) => [name, { type: "string" }],
         ),
       ),
@@ -38,7 +40,7 @@ try {
     process.exitCode = 2;
   } else {
     const options = { ...values };
-    for (const name of ["frame", "from", "to", "scale", "workers", "timeout"]) {
+    for (const name of ["frame", "from", "to", "every", "scale", "workers", "timeout"]) {
       if (values[name] === undefined) continue;
       options[name] = Number(values[name]);
       if (Number.isNaN(options[name])) throw new Error(`--${name} needs a number`);

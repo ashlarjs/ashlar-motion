@@ -6,6 +6,7 @@ export * from "./captions-view.tsx";
 export * from "./timeline.ts";
 export { createPlayer, type Player as PlayerHandle } from "./player.ts";
 export * from "./controls.tsx";
+export * from "./animations.tsx";
 export * from "./media.tsx";
 export * from "./video.tsx";
 export {

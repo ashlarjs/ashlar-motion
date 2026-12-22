@@ -6,7 +6,7 @@ import { joinCues } from "../src/audio.ts";
 import { findBrowser, launch } from "./browser.mjs";
 import { sendText, serve } from "./server.mjs";
 
-const encoder = fileURLToPath(new URL("./encoder.js", import.meta.url));
+const scripts = ["encoder.js", "gif.js", "prores.js", "prores-worker.js"];
 const mediabunny = fileURLToPath(import.meta.resolve("mediabunny")).replace(
   /dist.*$/,
   "dist/bundles/mediabunny.min.mjs",
@@ -17,14 +17,16 @@ const mediabunny = fileURLToPath(import.meta.resolve("mediabunny")).replace(
  *
  * @param {object} options
  * @param {string} options.input Folder with the built `index.html`.
- * @param {string} options.output `.mp4`, `.webm`, `.png` (one frame), or a folder for a PNG sequence.
+ * @param {string} options.output `.mp4`, `.webm`, `.mov` (ProRes), `.gif`, `.png` (one frame), or a
+ *   folder for a PNG sequence.
  * @param {number} [options.from] First frame.
  * @param {number} [options.to] Last frame, included.
  * @param {number} [options.frame] The one frame for a `.png`.
+ * @param {number} [options.every] Keep one frame out of this many (`.gif`).
  * @param {number} [options.scale] Output pixels per composition pixel.
  * @param {number} [options.workers] Pages that capture at the same time.
- * @param {"low"|"medium"|"high"|"max"} [options.quality]
- * @param {boolean} [options.transparent] Keep transparency (`.webm` and PNG).
+ * @param {"low"|"medium"|"high"|"max"} [options.quality] For `.mp4` and `.webm`.
+ * @param {boolean} [options.transparent] Keep transparency (every format but `.mp4`).
  * @param {Record<string, unknown>} [options.props] Read in the video with `getInputProps`.
  * @param {number} [options.timeout] Milliseconds to wait for one frame's images and clips.
  * @param {string} [options.browser] Path to Chrome.
@@ -34,9 +36,20 @@ export async function render(options) {
   const { input, scale = 1, quality = "high", transparent = false, timeout = 30_000 } = options;
   const output = resolve(options.output);
   const extension = extname(output).toLowerCase();
-  const kind = { ".mp4": "mp4", ".webm": "webm", ".png": "still", "": "frames" }[extension];
-  if (!kind) throw new Error(`Cannot write ${extension} files. Use .mp4, .webm, .png or a folder.`);
-  if (transparent && kind === "mp4") throw new Error("MP4 has no transparency. Use .webm or .png.");
+  const kind = {
+    ".mp4": "mp4",
+    ".webm": "webm",
+    ".mov": "mov",
+    ".gif": "gif",
+    ".png": "still",
+    "": "frames",
+  }[extension];
+  if (!kind)
+    throw new Error(`Cannot write ${extension} files. Use .mp4, .webm, .mov, .gif, .png or a folder.`);
+  const every = options.every ?? 1;
+  if (!Number.isInteger(every) || every < 1) throw new Error("Every must be 1 or more");
+  if (every > 1 && kind !== "gif") throw new Error("Only a GIF can skip frames");
+  if (transparent && kind === "mp4") throw new Error("MP4 has no transparency. Use .webm, .mov, .gif or .png.");
   if (!["low", "medium", "high", "max"].includes(quality)) throw new Error("Unknown quality");
   if (!(scale > 0 && scale <= 8)) throw new Error("Scale must be above 0 and at most 8");
   await stat(join(input, "index.html")).catch(() => {
@@ -52,7 +65,10 @@ export async function render(options) {
       response.writeHead(200, { "content-type": "text/html" });
       return response.end(`<!doctype html><script type="module" src="encoder.js"></script>`);
     }
-    if (path === "encoder.js") return sendText(encoder, "text/javascript", response);
+    if (scripts.includes(path)) {
+      const script = fileURLToPath(new URL(path, import.meta.url));
+      return sendText(script, "text/javascript", response);
+    }
     if (path === "mediabunny.mjs") return sendText(mediabunny, "text/javascript", response);
     const [action, value] = path.split("/");
     if (action === "frame") {
@@ -120,10 +136,13 @@ export async function render(options) {
     const to = kind === "still" ? from : (options.to ?? last);
     if (![from, to].every(Number.isInteger) || from < 0 || to > last || from > to)
       throw new Error(`Frames must be whole numbers from 0 to ${last}`);
-    const count = to - from + 1;
+    const count = Math.ceil((to - from + 1) / every);
     const viewport = { width: config.width, height: config.height, deviceScaleFactor: scale };
     const width = Math.round(config.width * scale);
     const height = Math.round(config.height * scale);
+    // Browsers slow a GIF down when its frames are shorter than 0.02 seconds.
+    if (kind === "gif" && every / config.fps < 0.02)
+      throw new Error(`GIF plays at most 50 frames a second. Skip some with every: ${Math.ceil(config.fps / 50)}`);
     if (kind === "mp4" && (width % 2 || height % 2))
       throw new Error(`MP4 needs an even width and height, not ${width}x${height}`);
     await first.page.call("Emulation.setDeviceMetricsOverride", { mobile: false, ...viewport });
@@ -145,7 +164,7 @@ export async function render(options) {
         const index = next++;
         await page.run(
           (at, timeout) => window.__ashlarMotion.seek(at, timeout),
-          from + index,
+          from + index * every,
           timeout,
         );
         if (errors.length > 0) throw new Error(errors[0]);
@@ -172,15 +191,18 @@ export async function render(options) {
 
     let sound = false;
     const jobs = [];
-    if (kind === "mp4" || kind === "webm") {
-      const cues = await first.page.run(
-        (from, to) => window.__ashlarMotion.sounds(from, to),
-        from,
-        to + 1,
-      );
+    if (kind !== "still" && kind !== "frames") {
+      const cues =
+        kind === "gif"
+          ? []
+          : await first.page.run(
+              (from, to) => window.__ashlarMotion.sounds(from, to),
+              from,
+              to + 1,
+            );
       file = await open(partial, "w");
       const page = await browser.openPage(server.internal);
-      const encoding = { format: kind, fps: config.fps, quality, transparent };
+      const encoding = { format: kind, fps: config.fps, quality, transparent, every };
       jobs.push(
         page
           .run((job) => window.encode(job), {

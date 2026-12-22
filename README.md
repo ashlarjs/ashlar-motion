@@ -1,6 +1,6 @@
 # Ashlar Motion
 
-Make videos with SolidJS 2. Write scenes as components, play them in the browser, and render MP4, WebM or PNG with one command. The renderer needs Node and Chrome. It does not need FFmpeg.
+Make videos with SolidJS 2. Write scenes as components, play them in the browser, and render MP4, WebM, ProRes, GIF or PNG with one command. The renderer needs Node and Chrome. It does not need FFmpeg.
 
 This is an early source distribution. It has been tested on macOS with Chrome 159.
 
@@ -14,7 +14,7 @@ pnpm run dev      # Play and scrub it in the browser
 pnpm run render   # Write example/demo.mp4
 ```
 
-See [the entry point](example/main.tsx) and [the scenes](example/scenes.tsx). `pnpm run check`, `pnpm test` and `pnpm run test:render` check the types, the timing code and real renders. The same tasks are available via mise.
+See [the entry point](example/main.tsx) and [the scenes](example/scenes.tsx). `pnpm run check`, `pnpm test` and `pnpm run test:render` check the types, the timing code and real renders. Set `ASHLAR_MOTION_FFMPEG` to the path of an FFmpeg to also check ProRes pictures with a second decoder. The same tasks are available via mise.
 
 ## Make a video
 
@@ -37,7 +37,7 @@ startVideo(
 
 Load that file from an `index.html` and build it with the Solid 2 Vite plugin. The built page is a player for anyone who opens it, and the renderer uses the same page. Set `base: "./"` in the Vite config so that it works from any folder.
 
-Work out every visual from the current frame. Several pages capture frames at the same time and out of order, so timers, CSS animations and `Math.random()` give wrong results.
+Work out every visual from the current frame. Several pages capture frames at the same time and out of order, so timers, CSS transitions and `Math.random()` give wrong results. For CSS animations and libraries such as GSAP, see [Use other animations](#use-other-animations).
 
 Link this checkout as a local dependency, and deduplicate `solid-js` and `@solidjs/web` in Vite. It is not on npm yet.
 
@@ -46,6 +46,8 @@ Link this checkout as a local dependency, and deduplicate `solid-js` and `@solid
 ```sh
 ashlar-motion render dist video.mp4
 ashlar-motion render dist video.webm --transparent
+ashlar-motion render dist master.mov        # ProRes 422 HQ, or 4444 with --transparent
+ashlar-motion render dist loop.gif --every 2 --scale 0.5
 ashlar-motion render dist cover.png --frame 45 --scale 2
 ashlar-motion render dist frames            # A folder of PNG files
 ashlar-motion render dist ada.mp4 --props '{"name":"Ada"}'
@@ -55,7 +57,7 @@ Read props in the video with `getInputProps({ name: "World" })`. They can also s
 
 From Node, `import { render } from "@ashlarjs/motion/renderer"` takes the same options and reports progress.
 
-MP4 uses H.264, which Google Chrome can encode but some Chromium builds cannot. WebM uses VP9.
+MP4 uses H.264, which Google Chrome can encode but some Chromium builds cannot. WebM uses VP9. ProRes and GIF have their own encoders here, so they work in any Chrome. A GIF plays at most 50 frames a second and has no sound; `--every 2` keeps every second frame.
 
 ## Build with scenes
 
@@ -95,6 +97,30 @@ The transitions are `fade`, `slide`, `push`, `wipe` and `zoom`. `slide`, `push` 
 - `spring({ frame: frame(), fps })` moves from 0 to 1 with a natural settle.
 - The eases are `linear`, `easeIn`, `easeOut`, `easeInOut` and `easeOutBack`. `cubicBezier(x1, y1, x2, y2)` makes your own, with the same curve as CSS.
 - `random(seed)` returns the same number from 0 up to 1 for a seed every time.
+
+## Use other animations
+
+`CssClock` runs the CSS, Web Animations and SVG animations inside it on the video's clock:
+
+```tsx
+<CssClock>
+  <div class="spin-in">Hello</div>
+</CssClock>
+```
+
+They start with the nearest `Sequence`, scene or `Loop`. CSS transitions are not supported, because they depend on when a style changed.
+
+`useSeek` connects any library that can jump to a time. This is GSAP:
+
+```tsx
+useSeek(() => {
+  const timeline = gsap.timeline({ paused: true })
+  timeline.fromTo(box, { x: 0 }, { x: 400, duration: 1 })
+  return { seek: (seconds) => timeline.totalTime(seconds), dispose: () => timeline.kill() }
+})
+```
+
+The function runs after the elements exist. It may return a promise, and the frame waits for it. Create the animation paused, or the library also moves it on its own clock.
 
 ## Use media
 

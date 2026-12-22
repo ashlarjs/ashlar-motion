@@ -1,6 +1,7 @@
 import {
   Captions,
   Clip,
+  CssClock,
   Image,
   Sequence,
   Series,
@@ -13,6 +14,7 @@ import {
   push,
   startVideo,
   useCurrentFrame,
+  useSeek,
 } from "../../../src/index.ts";
 
 const props = getInputProps({ mode: "count", media: "", length: 40 });
@@ -69,6 +71,28 @@ const scenes: Record<string, () => any> = {
       style={{ background: "#00f" }}
     />
   ),
+  css: () => (
+    <Sequence from={5} durationInFrames={30}>
+      <CssClock>
+        <style>{"@keyframes go { from { width: 0 } to { width: 100px } }"}</style>
+        <div style={{ height: "30px", background: "#f00", animation: "go 1s linear" }} />
+        <svg width="160" height="30" style="display:block">
+          <rect height="30" fill="#00f" width="0">
+            <animate attributeName="width" from="0" to="100" dur="1s" />
+          </rect>
+        </svg>
+      </CssClock>
+    </Sequence>
+  ),
+  seek: () => {
+    let bar!: HTMLDivElement;
+    useSeek(async () => {
+      // Libraries that load their files first must not leave an empty frame.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { seek: (seconds) => (bar.style.width = `${seconds * 100}px`) };
+    });
+    return <div ref={bar} style={{ height: "30px", background: "#f00" }} />;
+  },
   stuck: () => {
     holdFrame("a slow chart");
     return null;

@@ -1,16 +1,20 @@
 import { after, before, describe as group, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 import solid from "@solidjs/vite-plugin";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { render } from "../../renderer/index.mjs";
+import { random } from "../../src/time.ts";
 import { findBrowser, launch } from "../../renderer/browser.mjs";
+import { createGifEncoder } from "../../renderer/gif.js";
+import { serve } from "../../renderer/server.mjs";
 
 const fixture = new URL("./fixture", import.meta.url).pathname;
-let input, browser, page;
+let input, browser, page, server;
 const at = (name) => join(input, name);
 const make = (output, props, options) =>
   render({ input, output: at(output), props, workers: 2, ...options });
@@ -82,11 +86,15 @@ before(async () => {
   });
   await writeFile(at("tone.wav"), tone(3));
   browser = await launch(findBrowser());
-  page = await browser.openPage("about:blank");
+  // Browsers offer their media decoders only to secure pages, which local ones are.
+  await writeFile(at("empty.html"), "<!doctype html>");
+  server = await serve(input, () => {});
+  page = await browser.openPage(`${server.page}empty.html`);
   await Promise.all([make("count.mp4"), make("picture.png", { mode: "color" })]);
 });
 after(async () => {
   await browser?.close();
+  server?.close();
   await rm(input, { recursive: true, force: true });
 });
 
@@ -195,6 +203,127 @@ test("captions appear on time and mark the spoken word", async () => {
   assert.deepEqual([9, 10, 29, 30].map((frame) => seen[frame].box), [false, true, true, false]);
   assert.equal(seen[10].x, seen[19].x);
   assert.ok(seen[10].x > 0 && seen[20].x > seen[19].x, JSON.stringify(seen));
+});
+
+/** Width of the bars at the top and in the middle of a picture. */
+async function bars(file) {
+  const columns = Array.from({ length: 160 }, (_, x) => x);
+  const colors = await pixels(file, [...columns.map((x) => [x, 15]), ...columns.map((x) => [x, 45])]);
+  const colored = colors.map(([r, g, b]) => g < 128 && (r > 128 || b > 128));
+  return [colored.slice(0, 160), colored.slice(160)].map((row) => row.filter(Boolean).length);
+}
+
+test("CSS and SVG animations follow the frame, in any order", async () => {
+  await make("css", { mode: "css" }, { workers: 3 });
+  const widths = {};
+  for (const frame of [4, 5, 10, 15, 24, 30])
+    widths[frame] = await bars(join(at("css"), `${String(frame).padStart(2, "0")}.png`));
+  // They start with their sequence on frame 5, and last 20 frames.
+  assert.deepEqual(widths, {
+    4: [0, 0],
+    5: [0, 0],
+    10: [25, 25],
+    15: [50, 50],
+    24: [95, 95],
+    30: [160, 0],
+  });
+  // Seeking back revives an animation that had ended.
+  await make("css-one", { mode: "css" }, { workers: 1 });
+  for (const name of await readdir(at("css")))
+    assert.ok((await readFile(join(at("css"), name))).equals(await readFile(join(at("css-one"), name))));
+});
+
+test("other animation libraries are ready before the first capture", async () => {
+  await make("seek.png", { mode: "seek" }, { frame: 10 });
+  assert.equal((await bars(at("seek.png")))[0], 50);
+});
+
+test("GIF keeps the pictures and the length", async () => {
+  const result = await make("count.gif", {}, { every: 3 });
+  assert.equal(result.frames, 14);
+  const seen = await page.run(
+    async (data) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      const decoder = new ImageDecoder({ data: bytes, type: "image/gif" });
+      await decoder.tracks.ready;
+      const context = new OffscreenCanvas(160, 90).getContext("2d", { willReadFrequently: true });
+      const numbers = [];
+      let duration = 0;
+      for (let i = 0; i < decoder.tracks.selectedTrack.frameCount; i++) {
+        const { image } = await decoder.decode({ frameIndex: i });
+        duration += image.duration;
+        context.drawImage(image, 0, 0);
+        let number = 0;
+        for (let bit = 0; bit < 6; bit++)
+          if (context.getImageData(bit * 26 + 13, 45, 1, 1).data[0] > 128) number += 1 << bit;
+        numbers.push(number);
+      }
+      return { numbers, duration };
+    },
+    (await readFile(at("count.gif"))).toString("base64"),
+  );
+  assert.deepEqual(seen.numbers, Array.from({ length: 14 }, (_, i) => i * 3));
+  assert.equal(seen.duration, 2_100_000);
+});
+
+test("GIF compression survives noise", async () => {
+  // Noise fills the code table again and again. With 200 colors, nothing may be lost.
+  const [width, height] = [211, 97];
+  const gif = createGifEncoder({ width, height, frameSeconds: 0.1, transparent: false });
+  const frames = [0, 1].map((frame) => {
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < width * height; i++) {
+      const color = Math.floor(random(`${frame}-${i}`) * 200);
+      rgba.set([color, 255 - color, (color * 7) & 255, 255], i * 4);
+    }
+    return rgba;
+  });
+  const file = Buffer.concat([gif.header, ...frames.map(gif.encode), gif.trailer]);
+  const decoded = await page.run(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const decoder = new ImageDecoder({ data: bytes, type: "image/gif" });
+    await decoder.tracks.ready;
+    const result = [];
+    for (let frameIndex = 0; frameIndex < 2; frameIndex++) {
+      const { image } = await decoder.decode({ frameIndex });
+      const context = new OffscreenCanvas(image.displayWidth, image.displayHeight).getContext("2d");
+      context.drawImage(image, 0, 0);
+      result.push([...context.getImageData(0, 0, image.displayWidth, image.displayHeight).data]);
+    }
+    return result;
+  }, file.toString("base64"));
+  decoded.forEach((pixels, frame) => {
+    const worst = pixels.reduce((max, v, i) => Math.max(max, Math.abs(v - frames[frame][i])), 0);
+    assert.ok(worst <= 2, `frame ${frame} is off by ${worst}`);
+  });
+});
+
+test("ProRes has every frame, and uncompressed sound", async () => {
+  await make("sound.mov", { mode: "sound", media: "tone.wav" });
+  const { seconds, ...rest } = await describe(at("sound.mov"));
+  assert.deepEqual(rest, { frames: 40, video: "prores", audio: "pcm-s16" });
+  assert.ok(Math.abs(seconds - 2) < 0.01);
+});
+
+const ffmpeg = process.env.ASHLAR_MOTION_FFMPEG;
+const skip = !ffmpeg && "set ASHLAR_MOTION_FFMPEG to an ffmpeg to check ProRes pictures";
+test("another decoder reads the ProRes pictures", { skip }, async () => {
+  // Raw pixels, because FFmpeg tags its PNG files with a color space that browsers convert.
+  const decode = (file, ...options) => {
+    const data = execFileSync(ffmpeg, [
+      ...["-v", "error", "-i", at(file), ...options, "-frames:v", "1"],
+      ...["-vf", "scale=in_color_matrix=bt709:in_range=tv", "-pix_fmt", "rgba"],
+      ...["-c:v", "rawvideo", "-f", "image2pipe", "-"],
+    ]);
+    return (x, y) => [...data.subarray((y * 160 + x) * 4, (y * 160 + x) * 4 + 4)];
+  };
+  await make("count.mov");
+  const pixel = decode("count.mov", "-ss", "1.85");
+  const bits = [0, 1, 2, 3, 4, 5].map((bit) => (pixel(bit * 26 + 13, 45)[0] > 128 ? 1 << bit : 0));
+  assert.equal(bits.reduce((a, b) => a + b), 37);
+  await make("clear.mov", { mode: "clear" }, { transparent: true });
+  const clear = decode("clear.mov");
+  assert.deepEqual([clear(40, 45), clear(120, 45)[3]], [[200, 40, 90, 255], 0]);
 });
 
 test("props can change the length, and a range renders part of it", async () => {
