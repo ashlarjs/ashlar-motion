@@ -1,6 +1,10 @@
 import { createSignal, flush } from "solid-js";
 import { frameAt, validate, type VideoConfig } from "./time.ts";
+import { createPlayer } from "./player.ts";
 export * from "./time.ts";
+export * from "./easing.ts";
+export * from "./player.ts";
+export * from "./controls.tsx";
 export * from "./components.tsx";
 type Host = {
   registerFrameSource(source: {
@@ -31,24 +35,18 @@ export function connect(
   return host.registerFrameSource({ element, ready, render: timeline.seek });
 }
 
+/** Play on a loop in the browser. For a scrub bar, use createPlayer with PreviewControls. */
 export function preview(
   timeline: ReturnType<typeof createTimeline>,
   ready: Promise<unknown> = document.fonts.ready,
 ) {
-  const { durationInFrames, fps } = timeline.config;
-  let id = 0,
-    disposed = false;
+  const player = createPlayer(timeline);
+  let disposed = false;
   ready.then(() => {
-    if (disposed) return;
-    const start = performance.now();
-    function tick(now: number) {
-      timeline.seek(((now - start) / 1000) % (durationInFrames / fps));
-      if (!disposed) id = requestAnimationFrame(tick);
-    }
-    id = requestAnimationFrame(tick);
+    if (!disposed) player.play();
   });
   return () => {
     disposed = true;
-    cancelAnimationFrame(id);
+    player.pause();
   };
 }
