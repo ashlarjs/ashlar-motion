@@ -2,14 +2,25 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { edit } from "../renderer/editor.mjs";
-import { render } from "../renderer/index.mjs";
+import { check, render } from "../renderer/index.mjs";
+import { create } from "../renderer/new.mjs";
 
 const help = `Usage:
+  ashlar-motion new <folder> [--size wide|tall|square]
   ashlar-motion edit <video folder> [--port <n>]
-  ashlar-motion render <built folder> <output> [options]
+  ashlar-motion check <video folder> [--sheet <file.png>] [--json]
+  ashlar-motion render <video folder> <output> [options]
 
+new starts a video project.
 edit opens a visual editor for a folder with index.html, on this computer only.
+check looks for text that is cut off, too small, hard to read, covered or gone too soon, for empty
+or still scenes, and for frames that change between renders. It ends with code 1 when it finds an error.
 render writes a video.
+
+A video folder has an index.html, as source code or already built.
+
+  --sheet <file.png>   Also write one picture with three moments of every scene
+  --json               Print the result as JSON
 
 The output name decides the format: .mp4, .webm, .mov (ProRes), .gif, .png (one frame), or a
 folder for a PNG sequence.
@@ -30,14 +41,20 @@ try {
     allowPositionals: true,
     options: {
       ...Object.fromEntries(
-        ["frame", "from", "to", "every", "scale", "quality", "props", "workers", "timeout", "browser", "port"].map(
+        ["frame", "from", "to", "every", "scale", "quality", "props", "workers", "timeout", "browser", "port", "size", "sheet"].map(
           (name) => [name, { type: "string" }],
         ),
       ),
       transparent: { type: "boolean" },
+      json: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
+  const props = async () => {
+    if (!values.props) return;
+    const inline = values.props.trimStart().startsWith("{");
+    return JSON.parse(inline ? values.props : await readFile(values.props, "utf8"));
+  };
   const [command, input, output, ...rest] = positionals;
   if (values.help) {
     console.log(help);
@@ -45,6 +62,16 @@ try {
     const port = values.port === undefined ? undefined : Number(values.port);
     const { url } = await edit({ input, port, browser: values.browser });
     console.log(`Editor: ${url}\nPress Ctrl+C to stop.`);
+  } else if (command === "new" && input && !output) {
+    const { folder, manager } = await create({ folder: input, size: values.size });
+    console.log(`Created ${folder}\n\n  cd ${input}\n  ${manager} install\n  ${manager} run edit`);
+  } else if (command === "check" && input && !output) {
+    const timeout = values.timeout === undefined ? undefined : Number(values.timeout);
+    const result = await check({
+      ...{ input, sheet: values.sheet, browser: values.browser, timeout, props: await props() },
+    });
+    console.log(values.json ? JSON.stringify(result, null, 2) : describe(result));
+    if (!result.ok) process.exitCode = 1;
   } else if (command !== "render" || !input || !output || rest.length > 0) {
     console.error(help);
     process.exitCode = 2;
@@ -55,10 +82,7 @@ try {
       options[name] = Number(values[name]);
       if (Number.isNaN(options[name])) throw new Error(`--${name} needs a number`);
     }
-    if (values.props) {
-      const inline = values.props.trimStart().startsWith("{");
-      options.props = JSON.parse(inline ? values.props : await readFile(values.props, "utf8"));
-    }
+    options.props = await props();
     const live = process.stderr.isTTY;
     const result = await render({
       ...options,
@@ -75,4 +99,21 @@ try {
 } catch (error) {
   console.error(`Error: ${error.message}`);
   process.exitCode = 1;
+}
+
+function describe({ config, scenes, problems, sheet }) {
+  const { width, height, fps, durationInFrames } = config;
+  const lines = [
+    `${width}x${height}, ${fps} frames per second, ${(durationInFrames / fps).toFixed(2)} s, ${scenes.length} ${scenes.length === 1 ? "scene" : "scenes"}`,
+  ];
+  for (const { level, scene, frames, message, texts = [] } of problems) {
+    const [from, to] = frames;
+    lines.push("", `${level} in ${scene}, ${from === to ? `frame ${from}` : `frames ${from} to ${to}`}`);
+    lines.push(`  ${message}`);
+    for (const text of texts.slice(0, 5)) lines.push(`  "${text}"`);
+    if (texts.length > 5) lines.push(`  and ${texts.length - 5} more`);
+  }
+  if (problems.length === 0) lines.push("No problems found.");
+  if (sheet) lines.push("", `Pictures: ${sheet}`);
+  return lines.join("\n");
 }

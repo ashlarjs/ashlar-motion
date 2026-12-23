@@ -3,6 +3,7 @@ import { render, type JSX } from "@solidjs/web";
 import { currentSounds } from "./audio.ts";
 import { Composition, type Scene } from "./components.tsx";
 import { PlayerControls, playerKeys } from "./controls.tsx";
+import { describeScenes } from "./editable.ts";
 import { editorHost, openInEditor } from "./editor-stage.tsx";
 import { createPlayer } from "./player.ts";
 import { exposeToRenderer, isRendering, settled } from "./runtime.ts";
@@ -106,7 +107,7 @@ export function startVideo(video: Video, element: HTMLElement = document.body) {
   if (!isRendering())
     return render(() => <Player video={video} autoplay pageKeys />, element);
 
-  const { config, scene } = video;
+  const { config, scene, scenes = [] } = video;
   const timeline = createTimeline(config);
   const stage = document.createElement("div");
   Object.assign(stage.style, fixed(config), { position: "fixed", inset: "0 auto auto 0" });
@@ -123,6 +124,10 @@ export function startVideo(video: Video, element: HTMLElement = document.body) {
   const show = (frame: number) => timeline.seek(frame / config.fps);
   exposeToRenderer({
     config,
+    scenes: () =>
+      describeScenes(scenes).map(({ name, start, durationInFrames, overlap }) => {
+        return { name, start, durationInFrames, overlap };
+      }),
     async seek(frame, timeout) {
       show(frame);
       await document.fonts.ready;

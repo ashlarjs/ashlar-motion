@@ -21,7 +21,9 @@
   },
   "files": [
     "dist",
-    "renderer"
+    "renderer",
+    "skills",
+    "template"
   ],
   "type": "module",
   "exports": {

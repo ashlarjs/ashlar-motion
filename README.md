@@ -19,6 +19,12 @@ See [the entry point](example/main.tsx) and [the scenes](example/scenes.tsx). `p
 ## Make a video
 
 ```sh
+npx @ashlarjs/motion new my-video   # Add --size tall or square for other shapes
+```
+
+This creates a project with three scenes to change. Its scripts are `edit`, `check` and `render`. To add the library to a project of your own:
+
+```sh
 pnpm add @ashlarjs/motion solid-js @solidjs/web
 pnpm add -D vite @solidjs/vite-plugin
 ```
@@ -46,7 +52,26 @@ Load your own web fonts when the video must look the same on every computer. Sys
 
 Work out every visual from the current frame. Several pages capture frames at the same time and out of order, so timers, CSS transitions and `Math.random()` give wrong results. For CSS animations and libraries such as GSAP, see [Use other animations](#use-other-animations).
 
+## Check
+
+```sh
+ashlar-motion check path/to/video --sheet check.png
+```
+
+This goes through the whole video and lists what is wrong, with the scene, the frames and the text:
+
+- Errors: text that is cut off, frames that fail, and frames that look different each time they are drawn.
+- Warnings: text that is too small, hard to tell from its background, covered by other text or gone too soon, and scenes that are empty or never move.
+
+The sheet is one picture with three moments of every scene. With `--json` the result is JSON. The command ends with code 1 when it finds an error, so it also works in automatic tests. From Node, import `check` from `@ashlarjs/motion/renderer`.
+
+## Work with an AI tool
+
+The package includes [a skill](skills/ashlar-motion/SKILL.md) that teaches an AI tool this library. A project made with `new` has an `AGENTS.md` that points to it, which Claude Code, Codex and Cursor read. The skill tells the tool to run the check after each change, and to look at the pictures.
+
 ## Render
+
+A video folder can hold source code or a built page.
 
 ```sh
 ashlar-motion render dist video.mp4

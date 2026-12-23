@@ -1,8 +1,9 @@
-import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findBrowser, launch } from "./browser.mjs";
+import { withBuilt } from "./project.mjs";
 import { sendText, serve } from "./server.mjs";
 import { joinCues } from "./sounds.mjs";
 
@@ -12,11 +13,13 @@ const mediabunny = fileURLToPath(import.meta.resolve("mediabunny")).replace(
   "dist/bundles/mediabunny.min.mjs",
 );
 
+export { check } from "./check.mjs";
+
 /**
- * Render a built video page.
+ * Render a video page.
  *
  * @param {object} options
- * @param {string} options.input Folder with the built `index.html`.
+ * @param {string} options.input Folder with `index.html`, built or as source code.
  * @param {string} options.output `.mp4`, `.webm`, `.mov` (ProRes), `.gif`, `.png` (one frame), or a
  *   folder for a PNG sequence.
  * @param {number} [options.from] First frame.
@@ -33,7 +36,10 @@ const mediabunny = fileURLToPath(import.meta.resolve("mediabunny")).replace(
  * @param {AbortSignal} [options.signal] Stops the render.
  * @param {(done: number, total: number) => void} [options.onProgress]
  */
-export async function render(options) {
+export const render = (options) =>
+  withBuilt(options.input, options.signal, (input) => renderBuilt({ ...options, input }));
+
+async function renderBuilt(options) {
   const { input, scale = 1, quality = "high", transparent = false, timeout = 30_000 } = options;
   const output = resolve(options.output);
   const extension = extname(output).toLowerCase();
@@ -53,9 +59,6 @@ export async function render(options) {
   if (transparent && kind === "mp4") throw new Error("MP4 has no transparency. Use .webm, .mov, .gif or .png.");
   if (!["low", "medium", "high", "max"].includes(quality)) throw new Error("Unknown quality");
   if (!(scale > 0 && scale <= 8)) throw new Error("Scale must be above 0 and at most 8");
-  await stat(join(input, "index.html")).catch(() => {
-    throw new Error(`No index.html in ${input}. Build the video first.`);
-  });
   const started = performance.now();
 
   const frames = new Map(); // Index in the output -> promise of the encoded picture.

@@ -1,0 +1,21 @@
+{
+  "name": "video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "edit": "ashlar-motion edit .",
+    "dev": "vite",
+    "check": "tsc && ashlar-motion check . --sheet renders/check.png",
+    "render": "ashlar-motion render . renders/video.mp4"
+  },
+  "dependencies": {
+    "@ashlarjs/motion": "",
+    "@solidjs/web": "^2.0.5",
+    "solid-js": "^2.0.5"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "3.0.1",
+    "typescript": "^6.0.0",
+    "vite": "8.4.4"
+  }
+}

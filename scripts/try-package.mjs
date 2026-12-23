@@ -1,4 +1,5 @@
-// Packs the package, installs it in a new project, type-checks a video and renders it.
+// Packs the package, installs it in a new project, type-checks a video and renders it. Then does
+// what the skill tells an AI tool to do, with a project made by `ashlar-motion new`.
 import { execSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -83,7 +84,21 @@ if (frames !== 1) throw new Error("Expected one frame");`,
   await openEditor();
   for (const name of ["video.mp4", "node.png"])
     if ((await stat(join(project, name))).size === 0) throw new Error(`${name} is empty`);
-  console.log("The packed package installs, type-checks, renders and opens the editor.");
+  const made = join(project, "made");
+  run("pnpm exec ashlar-motion new made --size tall");
+  const manifest = JSON.parse(await readFile(join(made, "package.json"), "utf8"));
+  manifest.dependencies["@ashlarjs/motion"] = `file:../packed/${tarball}`;
+  await writeFile(join(made, "package.json"), JSON.stringify({ ...manifest, packageManager }));
+  run("pnpm install --no-frozen-lockfile --ignore-workspace", made);
+  run("pnpm run check", made);
+  run("pnpm exec ashlar-motion render . renders/frame.png --frame 60", made);
+  const guide = join(made, "node_modules/@ashlarjs/motion/skills/ashlar-motion/SKILL.md");
+  const samples = [...(await readFile(guide, "utf8")).matchAll(/```tsx\n([\s\S]*?)```/g)];
+  const scenes = samples.map(([, code]) => code).find((code) => code.includes("export const scenes"));
+  await writeFile(join(made, "scenes.tsx"), scenes);
+  run("pnpm run check", made);
+  console.log("The packed package installs, type-checks, renders, opens the editor and starts a project.");
 } finally {
-  await rm(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  if (process.env.KEEP) console.log(project);
+  else await rm(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
