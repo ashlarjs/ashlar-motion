@@ -2,7 +2,7 @@
 
 Make videos with SolidJS 2. Write scenes as components, play them in the browser, and render MP4, WebM, ProRes, GIF or PNG with one command. The renderer needs Node and Chrome. It does not need FFmpeg.
 
-This is an early source distribution. It has been tested on macOS with Chrome 159, and on Debian 12 with Chromium 156.
+This is an early version. It has been tested on macOS with Chrome 159, and on Debian 12 with Chromium 156.
 
 ## Run the example
 
@@ -14,9 +14,14 @@ pnpm run dev      # Play and scrub it in the browser
 pnpm run render   # Write example/demo.mp4
 ```
 
-See [the entry point](example/main.tsx) and [the scenes](example/scenes.tsx). `pnpm run check`, `pnpm test` and `pnpm run test:render` check the types, the timing code and real renders. Set `ASHLAR_MOTION_FFMPEG` to the path of an FFmpeg to also check ProRes pictures with a second decoder. The same tasks are available via mise.
+See [the entry point](example/main.tsx) and [the scenes](example/scenes.tsx). `pnpm run check`, `pnpm test` and `pnpm run test:render` check the types, the timing code and real renders. Set `ASHLAR_MOTION_FFMPEG` to the path of an FFmpeg to also check ProRes pictures with a second decoder. `pnpm run test:package` installs the packed package in a new project. The same tasks are available via mise.
 
 ## Make a video
+
+```sh
+pnpm add @ashlarjs/motion solid-js @solidjs/web
+pnpm add -D vite @solidjs/vite-plugin
+```
 
 ```tsx
 import { defineVideo, interpolate, startVideo, useCurrentFrame } from "@ashlarjs/motion"
@@ -40,8 +45,6 @@ Load that file from an `index.html` and build it with the Solid 2 Vite plugin. T
 Load your own web fonts when the video must look the same on every computer. System fonts such as `system-ui` differ.
 
 Work out every visual from the current frame. Several pages capture frames at the same time and out of order, so timers, CSS transitions and `Math.random()` give wrong results. For CSS animations and libraries such as GSAP, see [Use other animations](#use-other-animations).
-
-Link this checkout as a local dependency, and deduplicate `solid-js` and `@solidjs/web` in Vite. It is not on npm yet.
 
 ## Render
 

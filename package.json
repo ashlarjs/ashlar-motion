@@ -1,13 +1,43 @@
 {
   "name": "@ashlarjs/motion",
   "version": "0.1.0",
-  "private": true,
+  "description": "Make videos with SolidJS 2, and render them with Node and Chrome",
+  "keywords": [
+    "video",
+    "solidjs",
+    "animation",
+    "captions",
+    "mp4"
+  ],
+  "homepage": "https://github.com/ashlarjs/ashlar-motion#readme",
+  "bugs": "https://github.com/ashlarjs/ashlar-motion/issues",
   "license": "MIT",
-  "packageManager": "pnpm@12.7.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ashlarjs/ashlar-motion.git"
+  },
+  "bin": {
+    "ashlar-motion": "./bin/ashlar-motion.mjs"
+  },
+  "files": [
+    "dist",
+    "renderer"
+  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./renderer": "./renderer/index.mjs"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "solid": "./dist/index.js",
+        "default": "./dist/browser/index.js"
+      },
+      "./renderer": "./renderer/index.mjs"
+    }
   },
   "scripts": {
     "check": "tsc --noEmit",
@@ -15,8 +45,12 @@
     "build": "vite build example",
     "dev": "vite example",
     "render": "pnpm run build && node bin/ashlar-motion.mjs render example/dist example/demo.mp4",
-    "test:render": "node --test test/render/*.test.mjs"
+    "test:package": "node scripts/try-package.mjs",
+    "test:render": "node --test test/render/*.test.mjs",
+    "build:package": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs"
   },
+  "packageManager": "pnpm@12.7.0",
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.1",
     "@solidjs/web": "^2.0.5",
@@ -32,7 +66,7 @@
   "dependencies": {
     "mediabunny": "1.66.8"
   },
-  "bin": {
-    "ashlar-motion": "./bin/ashlar-motion.mjs"
+  "engines": {
+    "node": ">=22.12"
   }
 }

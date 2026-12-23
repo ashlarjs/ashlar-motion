@@ -1,0 +1,116 @@
+name: Release
+
+# Push an annotated tag such as v0.1.1 on main to publish @ashlarjs/motion
+# and create a GitHub Release. Can also be re-run for an existing tag via workflow_dispatch.
+# Publishing uses npm trusted publishing (OIDC): no npm token is stored, with provenance.
+run-name: ${{ format('Release {0}', github.event_name == 'push' && github.ref_name || inputs.tag) }}
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to release, e.g. v0.1.1
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  source:
+    name: Verify release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.verify.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: verify
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a vX.Y.Z semver tag"
+            exit 1
+          fi
+          git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "::error::Tag $TAG not found"; exit 1; }
+          if ! git merge-base --is-ancestor "refs/tags/$TAG^{commit}" origin/main; then
+            echo "::error::Tag $TAG is not on main"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: source
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish to npm & GitHub Release
+    needs: [source, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The trusted publisher on npmjs.com names this environment.
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.tag }}
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check the tag matches the version
+        env:
+          TAG: ${{ needs.source.outputs.tag }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::package.json is $version but the tag is $TAG"
+            exit 1
+          fi
+
+      # pnpm pack runs prepack (the dist/ build) and applies publishConfig, giving the same
+      # tarball that the package test installs. A version that is already on npm is skipped,
+      # so a failed release can be re-run.
+      - name: Publish to npm
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if npm view "@ashlarjs/motion@$version" version >/dev/null 2>&1; then
+            echo "@ashlarjs/motion@$version is already on npm; skipping"
+            exit 0
+          fi
+          pnpm pack --pack-destination "$RUNNER_TEMP/packs"
+          npm publish "$RUNNER_TEMP/packs/ashlarjs-motion-$version.tgz" --access public --provenance
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.source.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub release $TAG already exists; skipping"
+            exit 0
+          fi
+          notes=$(git tag -l --format='%(contents)' "$TAG" | sed '/^$/d')
+          if [ -n "$notes" ]; then
+            git tag -l --format='%(contents)' "$TAG" > "$RUNNER_TEMP/notes.md"
+            gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes
+          fi

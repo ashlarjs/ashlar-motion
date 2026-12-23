@@ -2,9 +2,9 @@ import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { joinCues } from "../src/audio.ts";
 import { findBrowser, launch } from "./browser.mjs";
 import { sendText, serve } from "./server.mjs";
+import { joinCues } from "./sounds.mjs";
 
 const scripts = ["encoder.js", "gif.js", "prores.js", "prores-worker.js"];
 const mediabunny = fileURLToPath(import.meta.resolve("mediabunny")).replace(

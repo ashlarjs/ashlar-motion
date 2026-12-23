@@ -1,0 +1,63 @@
+// Packs the package, installs it in a new project, type-checks a video and renders it.
+import { execSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const { devDependencies, packageManager } = JSON.parse(
+  await readFile(join(root, "package.json"), "utf8"),
+);
+const project = await mkdtemp(join(tmpdir(), "ashlar-motion-package-"));
+const run = (command, cwd = project) => execSync(command, { cwd, stdio: "inherit" });
+try {
+  await mkdir(join(project, "packed"));
+  run(`pnpm pack --pack-destination "${join(project, "packed")}"`, root);
+  const [tarball] = await readdir(join(project, "packed"));
+  const pick = (...names) => Object.fromEntries(names.map((name) => [name, devDependencies[name]]));
+  const files = {
+    "package.json": JSON.stringify({
+      private: true,
+      type: "module",
+      packageManager,
+      dependencies: {
+        "@ashlarjs/motion": `file:./packed/${tarball}`,
+        ...pick("solid-js", "@solidjs/web"),
+      },
+      devDependencies: pick("@solidjs/vite-plugin", "typescript", "vite"),
+    }),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        ...{ target: "ES2023", module: "ESNext", moduleResolution: "bundler", strict: true },
+        ...{ noEmit: true, jsx: "preserve", jsxImportSource: "@solidjs/web", types: [] },
+      },
+      include: ["*.tsx"],
+    }),
+    "vite.config.js": `import solid from "@solidjs/vite-plugin";
+export default { base: "./", plugins: [solid()] };`,
+    "index.html": `<!doctype html><script type="module" src="./main.tsx"></script>`,
+    "main.tsx": `import { Captions, defineVideo, interpolate, startVideo, useCurrentFrame } from "@ashlarjs/motion";
+function Bar() {
+  const frame = useCurrentFrame();
+  return <div style={{ height: "90px", background: "#f60", width: \`\${interpolate(frame(), [0, 9], [0, 160])}px\` }} />;
+}
+startVideo(defineVideo({ fps: 10, width: 160, height: 90, durationInFrames: 10 }, () => (
+  <><Bar /><Captions captions={[{ text: "Hi", start: 0, end: 1 }]} /></>
+)));`,
+    "render.js": `import { render } from "@ashlarjs/motion/renderer";
+const { frames } = await render({ input: "dist", output: "node.png", frame: 9 });
+if (frames !== 1) throw new Error("Expected one frame");`,
+  };
+  for (const [name, text] of Object.entries(files)) await writeFile(join(project, name), text);
+  run("pnpm install --no-frozen-lockfile");
+  run("pnpm exec tsc");
+  run("pnpm exec vite build");
+  run("pnpm exec ashlar-motion render dist video.mp4");
+  run("node render.js");
+  for (const name of ["video.mp4", "node.png"])
+    if ((await stat(join(project, name))).size === 0) throw new Error(`${name} is empty`);
+  console.log("The packed package installs, type-checks and renders.");
+} finally {
+  await rm(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

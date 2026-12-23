@@ -4,6 +4,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import solid from "@solidjs/vite-plugin";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
@@ -13,7 +14,7 @@ import { findBrowser, launch } from "../../renderer/browser.mjs";
 import { createGifEncoder } from "../../renderer/gif.js";
 import { serve } from "../../renderer/server.mjs";
 
-const fixture = new URL("./fixture", import.meta.url).pathname;
+const fixture = fileURLToPath(new URL("./fixture", import.meta.url));
 let input, browser, page, server;
 const at = (name) => join(input, name);
 const make = (output, props, options) =>

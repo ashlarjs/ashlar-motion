@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { joinCues } from "../src/audio.ts";
+import { joinCues } from "../renderer/sounds.mjs";
 
 const cue = (anchor, volume = 1, src = "a.mp3") => ({
   src,
