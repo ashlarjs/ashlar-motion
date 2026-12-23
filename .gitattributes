@@ -1,0 +1,3 @@
+# The command line entry must keep LF, also when it is packed on Windows.
+* text=auto eol=lf
+*.wav binary

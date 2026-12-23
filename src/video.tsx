@@ -1,0 +1,119 @@
+import { createSignal, flush, onCleanup, onSettled } from "solid-js";
+import { render, type JSX } from "@solidjs/web";
+import { currentSounds } from "./audio.ts";
+import { Composition } from "./components.tsx";
+import { PlayerControls, playerKeys } from "./controls.tsx";
+import { createPlayer } from "./player.ts";
+import { exposeToRenderer, isRendering, settled } from "./runtime.ts";
+import { createTimeline } from "./timeline.ts";
+import type { VideoConfig } from "./time.ts";
+
+export type Video = { config: VideoConfig; scene: () => JSX.Element };
+
+export function defineVideo(config: VideoConfig, scene: () => JSX.Element): Video {
+  return { config, scene };
+}
+
+const fixed = ({ width, height }: VideoConfig) => ({
+  position: "relative" as const,
+  width: `${width}px`,
+  height: `${height}px`,
+  overflow: "hidden" as const,
+});
+
+/** Plays a video inside any Solid app, scaled to the width of its container. */
+export function Player(props: {
+  video: Video;
+  autoplay?: boolean;
+  controls?: boolean;
+  /** Answer to keys anywhere on the page, not only inside the player. */
+  pageKeys?: boolean;
+}) {
+  const { config, scene } = props.video;
+  const timeline = createTimeline(config);
+  const player = createPlayer(timeline);
+  const keys = playerKeys(player);
+  const [scale, setScale] = createSignal(1);
+  let frame!: HTMLDivElement;
+  onSettled(() => {
+    const observer = new ResizeObserver(() => setScale(frame.clientWidth / config.width));
+    observer.observe(frame);
+    if (props.pageKeys) window.addEventListener("keydown", keys);
+    let disposed = false;
+    if (props.autoplay) document.fonts.ready.then(() => disposed || player.play());
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      window.removeEventListener("keydown", keys);
+    };
+  });
+  onCleanup(player.pause);
+  return (
+    <div onKeyDown={(event) => props.pageKeys || keys(event)}>
+      <div
+        ref={frame}
+        style={{ overflow: "hidden", "aspect-ratio": `${config.width} / ${config.height}` }}
+      >
+        <div
+          data-motion-stage
+          style={{
+            ...fixed(config),
+            transform: `scale(${scale()})`,
+            "transform-origin": "0 0",
+          }}
+        >
+          <Composition config={config} frame={timeline.frame} playing={player.playing}>
+            {scene()}
+          </Composition>
+        </div>
+      </div>
+      {props.controls === false ? null : <PlayerControls player={player} />}
+    </div>
+  );
+}
+
+/**
+ * Entry point of a video page. People who open the page get a player;
+ * `ashlar-motion render` gets the bare stage.
+ */
+export function startVideo(video: Video, element: HTMLElement = document.body) {
+  if (!isRendering())
+    return render(() => <Player video={video} autoplay pageKeys />, element);
+
+  const { config, scene } = video;
+  const timeline = createTimeline(config);
+  const stage = document.createElement("div");
+  Object.assign(stage.style, fixed(config), { position: "fixed", inset: "0 auto auto 0" });
+  document.body.append(stage);
+  const dispose = render(
+    () => (
+      <Composition config={config} frame={timeline.frame}>
+        {scene()}
+      </Composition>
+    ),
+    stage,
+  );
+  flush();
+  const show = (frame: number) => timeline.seek(frame / config.fps);
+  exposeToRenderer({
+    config,
+    async seek(frame, timeout) {
+      show(frame);
+      await document.fonts.ready;
+      await settled(timeout);
+    },
+    async sounds(from, to) {
+      const frames = [];
+      for (let frame = from; frame < to; frame++) {
+        show(frame);
+        await Promise.resolve();
+        frames.push(currentSounds());
+      }
+      return frames;
+    },
+  });
+  return () => {
+    dispose();
+    stage.remove();
+  };
+}

@@ -1,4 +1,6 @@
 node_modules/
 dist/
 *.mp4
-.hyperframes/
+*.partial
+*.gif
+*.mov
