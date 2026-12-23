@@ -1,4 +1,4 @@
-import { createSignal, flush, onCleanup, onSettled } from "solid-js";
+import { createMemo, createRoot, createSignal, flush, onCleanup, onSettled } from "solid-js";
 import { render, type JSX } from "@solidjs/web";
 import { currentSounds } from "./audio.ts";
 import { Composition, type Scene } from "./components.tsx";
@@ -25,13 +25,14 @@ export function defineVideo(
 ): Video {
   if (!("scenes" in config)) return { config, scene };
   const { scenes, ...rest } = config;
+  const duration = createRoot(() => createMemo(() => layoutSeries(scenes).durationInFrames));
   return {
     scenes,
     scene,
     config: {
       ...rest,
       get durationInFrames() {
-        return layoutSeries(scenes).durationInFrames;
+        return duration();
       },
     },
   };

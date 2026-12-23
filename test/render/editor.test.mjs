@@ -50,7 +50,7 @@ async function key(name, code, modifiers = 0) {
   for (const type of ["keyDown", "keyUp"])
     await page.call("Input.dispatchKeyEvent", {
       ...{ type, key: name, code, modifiers },
-      windowsVirtualKeyCode: { ArrowRight: 39, KeyZ: 90, End: 35, Home: 36 }[code],
+      windowsVirtualKeyCode: { ArrowLeft: 37, ArrowRight: 39, KeyZ: 90, End: 35, Home: 36 }[code],
     });
 }
 const rect = (selector, index = 0) =>
@@ -59,7 +59,7 @@ const rect = (selector, index = 0) =>
     selector,
     index,
   );
-const frame = () => page.run(() => Number(/\d+$/.exec(document.querySelector(".transport p:last-child").textContent)[0]));
+const frame = () => page.run(() => Number(/\d+$/.exec(document.querySelector(".transport p:nth-of-type(3)").textContent)[0]));
 const fill = (label, value) =>
   page.run(
     (label, value) => {
@@ -79,7 +79,13 @@ test("shows scenes, captions and sound on one time scale", async () => {
   assert.ok(Math.abs(second.left - lanes.left - (15 / 35) * lanes.width) < 1);
   const caption = await rect(".captions button");
   assert.ok(Math.abs(caption.left - lanes.left - (5 / 35) * lanes.width) < 1);
-  assert.ok(Math.abs((await rect(".wave canvas")).width - lanes.width) < 1);
+  // One sound that plays four times, one after another, needs one row.
+  const sounds = await page.run(() =>
+    [...document.querySelectorAll(".wave")].map((row) => row.querySelectorAll("canvas").length),
+  );
+  assert.deepEqual(sounds, [4]);
+  const third = await rect(".wave canvas", 2);
+  assert.ok(Math.abs(third.left - lanes.left - (20 / 35) * lanes.width) < 1);
   const tiles = await page.run(() => frames.strip.document.body.children.length);
   assert.ok(tiles > 5);
 });
@@ -105,7 +111,9 @@ test("a setting changes the video at once, is saved, and can be undone", async (
   await fill("Words", "Good evening");
   assert.equal(await names(), "Good evening");
   await settled();
-  assert.deepEqual(await saved(), { opening: { settings: { words: "Good evening" } } });
+  assert.deepEqual(await saved(), {
+    scenes: { opening: { settings: { words: "Good evening" } } },
+  });
   await page.run(() => document.activeElement?.blur());
   await key("z", "KeyZ", 4);
   assert.equal(await names(), "Hello");
@@ -124,7 +132,7 @@ test("dragging a scene's edge changes its length, within its transitions", async
   await mouse("mouseMoved", edge + 10 * perFrame, strip.top + 40);
   await mouse("mouseReleased", edge + 10 * perFrame, strip.top + 40);
   await settled();
-  assert.equal((await saved()).opening.durationInFrames, 30);
+  assert.equal((await saved()).scenes.opening.durationInFrames, 30);
 
   const moved = await rect(".strip");
   const from = moved.left + (25 / 45) * moved.width - 5;
@@ -132,18 +140,70 @@ test("dragging a scene's edge changes its length, within its transitions", async
   await mouse("mouseMoved", 5, moved.top + 40);
   await mouse("mouseReleased", 5, moved.top + 40);
   await settled();
-  assert.equal((await saved()).opening.durationInFrames, 5);
+  assert.equal((await saved()).scenes.opening.durationInFrames, 5);
   await page.run(() => document.querySelector("header [aria-label=Undo]").click());
   await settled();
-  assert.equal((await saved()).opening.durationInFrames, 30);
+  assert.equal((await saved()).scenes.opening.durationInFrames, 30);
 });
 
 test("reads a change made to the file outside the editor", async () => {
   const next = await saved();
-  next.opening.settings.words = "From the file";
+  next.scenes.opening.settings.words = "From the file";
   await writeFile(join(folder, "edits.json"), JSON.stringify(next));
   await until(() => frames.stage?.document.querySelector("p")?.textContent === "From the file");
   await until(() => document.querySelector("aside textarea").value === "From the file");
+});
+
+const order = () => page.run(() => [...document.querySelectorAll(".names button")].map((b) => b.textContent));
+
+test("scenes move by dragging their name and with the keyboard", async () => {
+  const before = await saved();
+  const name = await rect(".names button", 0);
+  const lanes = await rect(".lanes");
+  await mouse("mousePressed", name.left + 10, name.top + 10);
+  await mouse("mouseMoved", lanes.right - 10, name.top + 10);
+  assert.equal(await page.run(() => document.querySelectorAll(".drop").length), 1);
+  await mouse("mouseReleased", lanes.right - 10, name.top + 10);
+  assert.deepEqual(await order(), ["Ending", "Opening"]);
+  await settled();
+  assert.deepEqual((await saved()).order, ["ending", "opening"]);
+  // The scene that is first now has no transition, so both play in full.
+  assert.equal(await page.run(() => document.querySelector(".transport p:nth-of-type(2)").textContent), "00:05.00");
+  assert.equal(
+    await page.run(() => document.querySelector(".names [aria-pressed=true]").textContent),
+    "Opening",
+  );
+  await key("Home", "Home");
+  assert.equal(await names(), undefined);
+
+  await page.run(() => document.querySelectorAll(".names button")[1].focus());
+  await key("ArrowLeft", "ArrowLeft", 1);
+  assert.deepEqual(await order(), ["Opening", "Ending"]);
+  await settled();
+  assert.deepEqual(await saved(), before);
+  await page.run(() => document.activeElement.blur());
+});
+
+test("zooms around the playhead, draws only what is visible, and fits again", async () => {
+  await key("Home", "Home");
+  await key("ArrowRight", "ArrowRight");
+  const playhead = async () => (await rect(".playhead")).left;
+  const tiles = () => page.run(() => frames.strip.document.body.children.length);
+  const fitted = await rect(".lanes");
+  const at = await playhead();
+  const press = (label) => page.run((l) => document.querySelector(`[aria-label="${l}"]`).click(), label);
+  await press("Zoom in");
+  assert.ok((await rect(".lanes")).width > fitted.width);
+  await press("Zoom in");
+  const zoomed = await rect(".lanes");
+  assert.ok(Math.abs(zoomed.width - 32 * 45) < 1, "stops at the closest zoom");
+  assert.ok((await playhead()) >= fitted.left - 1 && Math.abs((await playhead()) - at) < 40);
+  assert.ok((await tiles()) * 136 < 1280 + 4 * 512);
+  await key("End", "End");
+  assert.ok((await playhead()) < 1280, "the timeline follows the playhead");
+  await press("Zoom out");
+  await press("Zoom out");
+  assert.ok(Math.abs((await rect(".lanes")).width - fitted.width) < 1);
 });
 
 test("exports the edited video", async () => {

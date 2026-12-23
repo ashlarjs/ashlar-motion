@@ -23,7 +23,8 @@ export type EditorStage = {
   toggle(): void;
   pause(): void;
 };
-export type StripSize = { height: number; pixelsPerFrame: number };
+/** `from` and `to` are the part to draw, in pixels: a long video has too many frames for all. */
+export type StripSize = { height: number; pixelsPerFrame: number; from: number; to: number };
 export type EditorStrip = {
   apply(edits: Edits): void;
   resize(size: StripSize): void;
@@ -81,16 +82,18 @@ function openStage({ config, scene, scenes = [] }: Video, host: EditorHost, elem
 
 /** The film strip: the video itself, drawn small at many frames, so it follows every edit. */
 function openStrip({ config, scene, scenes = [] }: Video, host: EditorHost, element: HTMLElement) {
-  const [strip, setStrip] = createSignal<StripSize>({ height: 0, pixelsPerFrame: 0 });
+  const [strip, setStrip] = createSignal<StripSize>({
+    ...{ height: 0, pixelsPerFrame: 0, from: 0, to: 0 },
+  });
   const scale = () => strip().height / config.height;
-  const tile = () => config.width * scale();
-  const tiles = () =>
-    tile() > 0
-      ? Array.from(
-          { length: Math.ceil((config.durationInFrames * strip().pixelsPerFrame) / tile()) },
-          (_, i) => i,
-        )
-      : [];
+  // Whole pixels, so no gap shows between two pictures.
+  const tile = () => Math.round(config.width * scale());
+  const tiles = () => {
+    const width = Math.min(strip().to, config.durationInFrames * strip().pixelsPerFrame);
+    if (!(tile() > 0) || width <= 0) return [];
+    const first = Math.floor(Math.max(0, strip().from) / tile());
+    return Array.from({ length: Math.ceil(width / tile()) - first }, (_, i) => first + i);
+  };
   let latest = 0;
   const dispose = render(
     () => (

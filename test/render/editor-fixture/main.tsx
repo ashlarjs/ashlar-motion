@@ -1,4 +1,4 @@
-import { Captions, Series, Sound, defineVideo, editable, startVideo, wipe } from "../../../src/index.ts";
+import { Captions, Loop, Series, Sound, defineVideo, editable, startVideo, wipe } from "../../../src/index.ts";
 import edits from "./edits.json";
 
 const box = (color: string) => (
@@ -27,7 +27,9 @@ startVideo(
   defineVideo({ fps: 10, width: 320, height: 180, scenes }, () => (
     <>
       <Series scenes={scenes} />
-      <Sound src="tone.wav" />
+      <Loop durationInFrames={10}>
+        <Sound src="tone.wav" />
+      </Loop>
       <Captions captions={[{ text: "Hi", start: 0.5, end: 1 }]} />
     </>
   )),

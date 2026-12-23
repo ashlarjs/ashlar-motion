@@ -1,4 +1,4 @@
-import { createContext, useContext, For, Show, type Accessor } from "solid-js";
+import { createContext, createMemo, useContext, For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { SoundCue } from "./audio.ts";
 import type { Caption } from "./captions.ts";
@@ -85,7 +85,7 @@ export type Scene = SceneTiming & {
 /** Plays scenes one after another. Later scenes paint over earlier ones while they overlap. */
 export function Series(props: { scenes: readonly Scene[] }) {
   const parent = useCurrentFrame();
-  const starts = () => {
+  const starts = createMemo(() => {
     props.scenes.forEach(({ transition, overlap = 0, durationInFrames }, i) => {
       if (transition && !overlap) throw new RangeError("A transition needs an overlap");
       const next = props.scenes[i + 1];
@@ -93,9 +93,9 @@ export function Series(props: { scenes: readonly Scene[] }) {
         throw new RangeError("A scene is too short for the transitions at both ends");
     });
     return layoutSeries(props.scenes).starts;
-  };
+  });
   return (
-    <For each={props.scenes}>
+    <For each={[...props.scenes]}>
       {(scene, index) => {
         const start = () => starts()[index()] ?? 0;
         const next = () => props.scenes[index() + 1];

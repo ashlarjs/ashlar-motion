@@ -64,7 +64,9 @@ export function Inspector(props: { session: Session; editable: boolean }) {
               <Show when={scene().hasTransition}>
                 <Field
                   label="Transition"
-                  changed={scene().overlap !== scene().initialOverlap}
+                  changed={
+                    scene().overlap !== Math.min(range().longestOverlap, scene().initialOverlap)
+                  }
                   reset={() =>
                     session.setTiming(
                       scene(),

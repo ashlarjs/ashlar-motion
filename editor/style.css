@@ -292,13 +292,17 @@ input[type="range"]::-moz-range-thumb {
   padding: 0;
   border-radius: 50%;
 }
+.zoom {
+  display: flex;
+  margin-right: -8px;
+}
 .time {
   font-size: 15px;
 }
 .scroll {
   padding: 0 20px 8px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  max-height: 45dvh;
+  overflow: auto;
 }
 .lanes {
   position: relative;
@@ -323,12 +327,37 @@ input[type="range"]::-moz-range-thumb {
   position: absolute;
   height: 26px;
   padding: 0 8px 4px 0;
-  overflow: hidden;
+  overflow: clip;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--quiet);
   background: none;
+}
+.names button > span {
+  position: sticky;
+  left: 0;
+}
+.names button.movable {
+  cursor: grab;
+  touch-action: none;
+}
+.names button.moving {
+  z-index: 3;
+  overflow: visible;
+  color: var(--text);
+  cursor: grabbing;
+}
+.drop {
+  position: absolute;
+  z-index: 3;
+  top: 24px;
+  bottom: 0;
+  width: 4px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--text);
+  pointer-events: none;
 }
 .names button:hover,
 .names button[aria-pressed="true"] {

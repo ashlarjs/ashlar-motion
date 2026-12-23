@@ -1,4 +1,4 @@
-import { createSignal, flush, untrack } from "solid-js";
+import { createMemo, createRoot, createSignal, flush, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { Scene } from "./components.tsx";
 import type { Transition } from "./transitions.ts";
@@ -19,10 +19,16 @@ export type SettingValues<S> = {
 };
 
 /** What the editor saves: only the values that differ from the code. */
-export type Edits = Record<
-  string,
-  { durationInFrames?: number; overlap?: number; settings?: Record<string, unknown> }
->;
+export type Edits = {
+  /** Scene keys, when their order differs. */
+  order?: string[];
+  scenes?: Record<string, SceneEdits>;
+};
+export type SceneEdits = {
+  durationInFrames?: number;
+  overlap?: number;
+  settings?: Record<string, unknown>;
+};
 
 export type EditableScene<S> = {
   durationInFrames: number;
@@ -44,6 +50,8 @@ export type SettingInfo = {
   options?: readonly string[];
 };
 export type SceneInfo = {
+  /** Its place in the code, which stays the same when the scene moves. */
+  id: number;
   /** Missing for scenes that are not declared with `editable`. */
   key?: string;
   name: string;
@@ -56,9 +64,10 @@ export type SceneInfo = {
   settings: SettingInfo[];
 };
 
+type Source = { key: string; id: number; code: EditableScene<Settings>; scene: Scene };
 const sources = new WeakMap<
   readonly Scene[],
-  { scenes: [string, EditableScene<Settings>][]; read: () => Edits; write: (edits: Edits) => void }
+  { ordered: () => Source[]; read: () => Edits; write: (edits: Edits) => void }
 >();
 
 /**
@@ -70,34 +79,58 @@ export function editable<S extends Record<string, Settings>>(
   scenes: { [K in keyof S]: EditableScene<S[K]> },
 ): Scene[] {
   const [read, write] = createSignal<Edits>(isRecord(edits) ? (edits as Edits) : {});
-  const entries = Object.entries(scenes) as unknown as [string, EditableScene<Settings>][];
-  const result = entries.map(([key, scene]): Scene => {
-    const frames = (name: "durationInFrames" | "overlap", least: number) => {
-      const saved = read()[key]?.[name];
-      return Number.isSafeInteger(saved) && saved! >= least ? saved : undefined;
-    };
+  const all = Object.entries(scenes).map(([key, code], id): Source => {
+    const self = { key, id, code: code as unknown as EditableScene<Settings> } as Source;
     const values = {};
-    for (const [name, setting] of Object.entries(scene.settings ?? {}))
+    for (const [name, setting] of Object.entries(self.code.settings ?? {}))
       Object.defineProperty(values, name, {
         enumerable: true,
         get: () => {
-          const saved = read()[key]?.settings?.[name];
+          const saved = read().scenes?.[key]?.settings?.[name];
           return typeof saved === typeof initial(setting) ? saved : initial(setting);
         },
       });
-    return {
+    self.scene = {
       get durationInFrames() {
-        return frames("durationInFrames", 1) ?? scene.durationInFrames;
+        return length(self);
       },
       get overlap() {
-        return frames("overlap", 1) ?? scene.overlap;
+        return overlaps().get(self) || undefined;
       },
-      transition: scene.transition,
-      render: () => scene.render(values),
+      // The first scene has nothing to take over from.
+      get transition() {
+        return overlaps().get(self) ? self.code.transition : undefined;
+      },
+      render: () => self.code.render(values),
     };
+    return self;
   });
+  const saved = (source: Source, name: "durationInFrames" | "overlap") => {
+    const value = read().scenes?.[source.key]?.[name];
+    return Number.isSafeInteger(value) && value! > 0 ? value : undefined;
+  };
+  const length = (source: Source) =>
+    saved(source, "durationInFrames") ?? source.code.durationInFrames;
+  // Every scene of every picture reads these, so they are worked out once per change.
+  const ordered = shared(() => sortScenes(all, read().order));
+  /** A scene that moved can meet a shorter neighbor, so its overlap shrinks to fit. */
+  const overlaps = shared(() => {
+    const result = new Map<Source, number>();
+    let room = 0;
+    for (const source of ordered()) {
+      const wanted = saved(source, "overlap") ?? source.code.overlap ?? 0;
+      const overlap = Math.min(wanted, room, length(source));
+      result.set(source, overlap);
+      room = length(source) - overlap;
+    }
+    return result;
+  });
+  const result: Scene[] = [];
+  all.forEach((_, i) =>
+    Object.defineProperty(result, i, { enumerable: true, get: () => ordered()[i]!.scene }),
+  );
   sources.set(result, {
-    scenes: entries,
+    ordered,
     read,
     write: (next) => {
       write(() => next);
@@ -107,6 +140,22 @@ export function editable<S extends Record<string, Settings>>(
   return result;
 }
 
+/** A memo that lives as long as the module. */
+const shared = <T>(read: () => T) => createRoot(() => createMemo(read));
+
+/** Saved order first; a scene that is new in the code goes after the one before it there. */
+function sortScenes(all: Source[], order: unknown) {
+  if (!Array.isArray(order)) return all;
+  const sorted = [...new Set(order)]
+    .map((key) => all.find((source) => source.key === key))
+    .filter((source) => source !== undefined);
+  for (const source of all) {
+    if (sorted.includes(source)) continue;
+    sorted.splice(source.id === 0 ? 0 : sorted.indexOf(all[source.id - 1]!) + 1, 0, source);
+  }
+  return sorted;
+}
+
 export const editsOf = (scenes: readonly Scene[]) => untrack(() => sources.get(scenes)?.read()) ?? {};
 export const applyEdits = (scenes: readonly Scene[], edits: Edits) => sources.get(scenes)?.write(edits);
 
@@ -114,20 +163,23 @@ export const applyEdits = (scenes: readonly Scene[], edits: Edits) => sources.ge
 export function describeScenes(scenes: readonly Scene[]): SceneInfo[] {
   return untrack(() => {
     const { starts } = layoutSeries(scenes);
+    const editing = sources.get(scenes);
+    const order = editing?.ordered();
     return scenes.map((scene, i) => {
-      const [key, source] = sources.get(scenes)?.scenes[i] ?? [];
+      const source = order?.[i];
       const { durationInFrames, overlap = 0 } = scene;
-      const saved = key === undefined ? undefined : sources.get(scenes)!.read()[key]?.settings;
+      const saved = source && editing!.read().scenes?.[source.key]?.settings;
       return {
-        key,
-        name: key === undefined ? `Scene ${i + 1}` : title(key),
+        id: source?.id ?? i,
+        key: source?.key,
+        name: source ? title(source.key) : `Scene ${i + 1}`,
         start: starts[i]!,
         durationInFrames,
-        initialDuration: source?.durationInFrames ?? durationInFrames,
+        initialDuration: source?.code.durationInFrames ?? durationInFrames,
         overlap,
-        initialOverlap: source?.overlap ?? overlap,
+        initialOverlap: source?.code.overlap ?? overlap,
         hasTransition: scene.transition !== undefined,
-        settings: Object.entries(source?.settings ?? {}).map(([name, setting]) =>
+        settings: Object.entries(source?.code.settings ?? {}).map(([name, setting]) =>
           describe(name, setting, saved?.[name]),
         ),
       };

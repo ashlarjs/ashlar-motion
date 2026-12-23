@@ -13,7 +13,8 @@ export function createSession() {
   const [scenes, setScenes] = createSignal<SceneInfo[]>([]);
   const [frame, setFrame] = createSignal(0);
   const [playing, setPlaying] = createSignal(false);
-  const [selected, setSelected] = createSignal(0);
+  const [selectedId, setSelectedId] = createSignal<number>();
+  const selected = () => Math.max(0, scenes().findIndex((scene) => scene.id === selectedId()));
   const [saving, setSaving] = createSignal<"saved" | "saving" | "failed">("saved");
   const [sounds, setSounds] = createSignal<SoundRun[]>([]);
   const [captions, setCaptions] = createSignal<TimedCaption[]>([]);
@@ -133,7 +134,10 @@ export function createSession() {
 
   return {
     ...{ host, config, scenes, frame, playing, selected, saving, sounds, captions, steps },
-    select: (index: number) => void setSelected(index),
+    select(index: number) {
+      const scene = scenes()[index];
+      if (scene) setSelectedId(scene.id);
+    },
     seek,
     step(frames: number) {
       stage?.pause();
@@ -154,7 +158,7 @@ export function createSession() {
     resizeStrip: (size: Parameters<EditorStrip["resize"]>[0]) => strip?.resize(size),
     setSetting(scene: SceneInfo, key: string, value: Value, initial: Value) {
       change(`${scene.key}.${key}`, (draft) => {
-        const settings = ((draft[scene.key!] ??= {}).settings ??= {});
+        const settings = (sceneEdits(draft, scene).settings ??= {});
         if (value === initial) delete settings[key];
         else settings[key] = value;
       });
@@ -162,10 +166,21 @@ export function createSession() {
     setTiming(scene: SceneInfo, key: "durationInFrames" | "overlap", value: number) {
       const initial = key === "overlap" ? scene.initialOverlap : scene.initialDuration;
       change(`${scene.key}:${key}`, (draft) => {
-        const edit = (draft[scene.key!] ??= {});
+        const edit = sceneEdits(draft, scene);
         if (value === initial) delete edit[key];
         else edit[key] = value;
       });
+    },
+    /** Put a scene at another place in the order. */
+    move(scene: SceneInfo, to: number) {
+      const next = scenes().filter(({ id }) => id !== scene.id);
+      next.splice(to, 0, scene);
+      if (next.every(({ id }, i) => id === scenes()[i]!.id)) return;
+      change("", (draft) => {
+        if (next.every(({ id }, i) => id === i)) delete draft.order;
+        else draft.order = next.map(({ key }) => key!);
+      });
+      group = { key: "", time: 0 };
     },
   };
 }
@@ -190,9 +205,13 @@ export function limits(scenes: readonly SceneInfo[], index: number) {
 
 /** Leave nothing behind for scenes that match the code again. */
 function prune(edits: Edits) {
-  for (const [key, edit] of Object.entries(edits)) {
+  const { scenes = {} } = edits;
+  for (const [key, edit] of Object.entries(scenes)) {
     if (edit.settings && Object.keys(edit.settings).length === 0) delete edit.settings;
-    if (Object.keys(edit).length === 0) delete edits[key];
+    if (Object.keys(edit).length === 0) delete scenes[key];
   }
+  if (Object.keys(scenes).length === 0) delete edits.scenes;
   return edits;
 }
+const sceneEdits = (edits: Edits, scene: SceneInfo) =>
+  ((edits.scenes ??= {})[scene.key!] ??= {});
