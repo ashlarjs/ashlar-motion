@@ -178,3 +178,7 @@ import { Player } from "@ashlarjs/motion"
 ```
 
 The player scales to its container. Space plays or pauses, the arrow keys step one frame, Shift with an arrow steps ten, and Home and End jump to either end. Pass `controls={false}` to hide the bar.
+
+## License
+
+[MIT](LICENSE)
