@@ -14,8 +14,8 @@ const button = {
  * Attach it to the window for a page that is only a video, or to an element inside an app.
  */
 export function playerKeys(player: Player) {
-  const last = player.timeline.config.durationInFrames - 1;
   return (event: KeyboardEvent) => {
+    const last = player.timeline.config.durationInFrames - 1;
     const target = event.target as HTMLElement | null;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     // Buttons already answer to Space; text fields need every key.
@@ -38,7 +38,7 @@ export function playerKeys(player: Player) {
 export function PlayerControls(props: { player: Player }) {
   const { player } = props;
   const { frame, config } = player.timeline;
-  const last = config.durationInFrames - 1;
+  const last = () => config.durationInFrames - 1;
   return (
     <div
       role="group"
@@ -60,7 +60,7 @@ export function PlayerControls(props: { player: Player }) {
         type="range"
         aria-label="Frame"
         min="0"
-        max={last}
+        max={last()}
         step="1"
         value={frame()}
         onInput={(event) => {
@@ -70,7 +70,7 @@ export function PlayerControls(props: { player: Player }) {
         style={{ flex: "1", "min-width": "0" }}
       />
       <output style={{ "min-width": "150px", "text-align": "right" }}>
-        {`${frame()} / ${last} · ${(frame() / config.fps).toFixed(2)}s`}
+        {`${frame()} / ${last()} · ${(frame() / config.fps).toFixed(2)}s`}
       </output>
     </div>
   );

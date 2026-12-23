@@ -64,7 +64,7 @@ export async function serve(directory, internal) {
   };
 }
 
-async function sendFile(file, request, response) {
+export async function sendFile(file, request, response) {
   const info = await stat(file);
   if (!info.isFile()) return response.writeHead(404).end();
   const headers = {

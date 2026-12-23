@@ -1,6 +1,13 @@
 export * from "./time.ts";
 export * from "./easing.ts";
-export * from "./transitions.ts";
+export {
+  fade,
+  push,
+  slide,
+  wipe,
+  zoom,
+  type Transition,
+} from "./transitions.ts";
 export * from "./captions.ts";
 export * from "./captions-view.tsx";
 export * from "./timeline.ts";
@@ -20,4 +27,5 @@ export {
   useVideoConfig,
   type Scene,
 } from "./components.tsx";
+export { editable, type Edits, type EditableScene, type Setting } from "./editable.ts";
 export { getInputProps, holdFrame, isRendering } from "./runtime.ts";

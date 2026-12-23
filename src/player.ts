@@ -3,10 +3,12 @@ import type { VideoConfig } from "./time.ts";
 
 type Timeline = { frame: Accessor<number>; config: VideoConfig; seek: (seconds: number) => void };
 
-/** Wall-clock playback in a browser. It loops, and starts paused until `play()`. */
+/** Wall-clock playback in a browser. It starts paused, and loops unless told not to. */
 export function createPlayer(timeline: Timeline) {
-  const { fps, durationInFrames } = timeline.config;
+  const { config } = timeline;
+  const { fps } = config;
   const [playing, setPlaying] = createSignal(false);
+  let loop = true;
   let running = false,
     id = 0,
     origin = 0;
@@ -18,13 +20,19 @@ export function createPlayer(timeline: Timeline) {
   function tick(now: number) {
     // Floor, not seek()'s rounding: each frame stays up for its full interval.
     const elapsed = Math.floor((Math.max(0, now - origin) / 1000) * fps + 1e-6);
-    timeline.seek((elapsed % durationInFrames) / fps);
+    if (!loop && elapsed >= config.durationInFrames) {
+      timeline.seek((config.durationInFrames - 1) / fps);
+      return setRunning(false);
+    }
+    timeline.seek((elapsed % config.durationInFrames) / fps);
     id = requestAnimationFrame(tick);
   }
   function setRunning(next: boolean) {
     if (next === running) return;
     running = next;
     if (next) {
+      // Playing from the last frame starts again.
+      if (!loop && timeline.frame() >= config.durationInFrames - 1) timeline.seek(0);
       anchor();
       id = requestAnimationFrame(tick);
     } else cancelAnimationFrame(id);
@@ -38,6 +46,7 @@ export function createPlayer(timeline: Timeline) {
   return {
     timeline,
     playing,
+    setLoop: (value: boolean) => void (loop = value),
     play: () => setRunning(true),
     pause: () => setRunning(false),
     toggle: () => setRunning(!running),

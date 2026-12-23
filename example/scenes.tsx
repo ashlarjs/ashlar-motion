@@ -7,6 +7,7 @@ import {
   easeInOut,
   easeOut,
   easeOutBack,
+  editable,
   interpolate,
   interpolateColors,
   push,
@@ -16,12 +17,11 @@ import {
   useDuration,
   useVideoConfig,
   wipe,
-  type Scene,
 } from "../src/index.ts";
+import edits from "./edits.json";
 
 const ink = "#f4f1ea";
 const muted = "#8d8a94";
-const ground = "#0b0c0f";
 const warm = "#ff8a4c";
 const violet = "#8f7bff";
 const sans = "system-ui, sans-serif";
@@ -39,16 +39,16 @@ function Drawing(props: { background: string; children: JSX.Element }) {
   );
 }
 
-function Word(props: { text: string; x: number }) {
+function Word(props: { text: string; x: number; rise: number; color: string }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const rise = () => spring({ frame: frame(), fps, damping: 16 });
   return (
     <text
       x={props.x}
-      y={380 + (1 - rise()) * 70}
+      y={380 + (1 - rise()) * props.rise}
       opacity={interpolate(frame(), [0, 8], [0, 1])}
-      fill={ink}
+      fill={props.color}
       font-size="104"
       font-weight="650"
       letter-spacing="-4"
@@ -59,21 +59,29 @@ function Word(props: { text: string; x: number }) {
   );
 }
 
-function Title() {
+type TitleSettings = { words: string; rise: number; line: string; color: string; background: string };
+
+function Title(props: TitleSettings) {
   const frame = useCurrentFrame();
   const duration = useDuration();
-  const words = [
-    { text: "Video,", x: 150 },
-    { text: "frame", x: 449 },
-    { text: "by frame.", x: 732 },
-  ];
+  const words = () => {
+    const pen = new OffscreenCanvas(1, 1).getContext("2d")!;
+    pen.font = `650 104px ${sans}`;
+    pen.letterSpacing = "-4px";
+    let x = 150;
+    return props.words.split(/\s+/).map((text) => {
+      const word = { text, x };
+      x += pen.measureText(`${text} `).width;
+      return word;
+    });
+  };
   return (
-    <Drawing background={ground}>
+    <Drawing background={props.background}>
       <g opacity={interpolate(frame(), [duration() - 14, duration() - 1], [1, 0], easeIn)}>
-        <For each={words}>
+        <For each={words()}>
           {(word, i) => (
             <Sequence from={6 + i() * 7} durationInFrames={duration()}>
-              <Word {...word} />
+              <Word {...word} rise={props.rise} color={props.color} />
             </Sequence>
           )}
         </For>
@@ -83,7 +91,7 @@ function Title() {
           height="6"
           rx="3"
           width={interpolate(frame(), [28, 56], [0, 972], easeOut)}
-          fill={interpolateColors(frame(), [28, 48, 68], [warm, violet, warm])}
+          fill={interpolateColors(frame(), [28, 48, 68], [props.line, violet, props.line])}
         />
       </g>
     </Drawing>
@@ -97,10 +105,10 @@ const curves = [
   { name: "easeOutBack", ease: easeOutBack },
 ];
 
-function Curves() {
+function Curves(props: { first: string; second: string; dot: number; background: string }) {
   const frame = useCurrentFrame();
   return (
-    <Drawing background={"#17151f"}>
+    <Drawing background={props.background}>
       <Sequence from={14} durationInFrames={76}>
         <For each={curves}>
           {(curve, i) => (
@@ -111,8 +119,8 @@ function Curves() {
               <rect x="430" y="-2" width="640" height="4" rx="2" fill={ink} opacity="0.12" />
               <circle
                 cx={interpolate(frame(), [26, 52, 60, 84], [430, 1070, 1070, 430], curve.ease)}
-                r="22"
-                fill={i() % 2 ? violet : warm}
+                r={props.dot}
+                fill={i() % 2 ? props.second : props.first}
               />
             </g>
           )}
@@ -129,7 +137,7 @@ const dots = Array.from({ length: 90 }, (_, i) => ({
   delay: Math.floor(random(`d${i}`) * 24),
 }));
 
-function Pulse() {
+function Pulse(props: { color: string }) {
   const frame = useCurrentFrame();
   const duration = useDuration();
   const progress = () => interpolate(frame(), [0, duration() - 1], [0, 1], easeOut);
@@ -139,34 +147,34 @@ function Pulse() {
       cy="330"
       r={60 + progress() * 150}
       fill="none"
-      stroke={warm}
+      stroke={props.color}
       stroke-width="4"
       opacity={1 - progress()}
     />
   );
 }
 
-function Closing() {
+function Closing(props: { text: string; accent: string; dots: string; showDots: boolean; background: string }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   return (
-    <Drawing background={ground}>
-      <For each={dots}>
+    <Drawing background={props.background}>
+      <For each={props.showDots ? dots : []}>
         {(dot) => (
           <circle
             cx={dot.x}
             cy={dot.y}
             r={dot.r * spring({ frame: frame() - 16 - dot.delay, fps })}
-            fill={violet}
+            fill={props.dots}
             opacity="0.45"
           />
         )}
       </For>
       <Sequence from={18} durationInFrames={72}>
         <Loop durationInFrames={24}>
-          <Pulse />
+          <Pulse color={props.accent} />
         </Loop>
-        <circle cx="640" cy="330" r="60" fill={warm} />
+        <circle cx="640" cy="330" r="60" fill={props.accent} />
         <text
           x="640"
           y="600"
@@ -175,20 +183,48 @@ function Closing() {
           font-size="30"
           font-family="ui-monospace, monospace"
         >
-          @ashlarjs/motion
+          {props.text}
         </text>
       </Sequence>
     </Drawing>
   );
 }
 
-export const scenes: Scene[] = [
-  { durationInFrames: 76, render: () => <Title /> },
-  { durationInFrames: 90, overlap: 18, transition: wipe(), render: () => <Curves /> },
-  {
+export const scenes = editable(edits, {
+  title: {
+    durationInFrames: 76,
+    settings: {
+      words: "Video, frame by frame.",
+      rise: { value: 70, min: 0, max: 200 },
+      color: ink,
+      line: warm,
+      background: "#0b0c0f",
+    },
+    render: (settings) => <Title {...settings} />,
+  },
+  curves: {
+    durationInFrames: 90,
+    overlap: 18,
+    transition: wipe(),
+    settings: {
+      first: { value: warm, label: "First dot color" },
+      second: { value: violet, label: "Second dot color" },
+      dot: { value: 22, min: 6, max: 60, label: "Dot size" },
+      background: "#17151f",
+    },
+    render: (settings) => <Curves {...settings} />,
+  },
+  closing: {
     durationInFrames: 80,
     overlap: 18,
     transition: push({ from: "bottom" }),
-    render: () => <Closing />,
+    settings: {
+      text: "@ashlarjs/motion",
+      accent: warm,
+      showDots: true,
+      dots: { value: violet, label: "Dot color" },
+      background: "#0b0c0f",
+    },
+    render: (settings) => <Closing {...settings} />,
   },
-];
+});

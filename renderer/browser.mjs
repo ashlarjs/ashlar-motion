@@ -147,6 +147,8 @@ export async function launch(executable) {
       await exited;
       clearTimeout(timer);
     }
+    // A helper that outlives a killed Chrome holds these open, and Node would wait for it.
+    for (const stream of child.stdio) stream?.destroy();
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   return { openPage, close };

@@ -6,6 +6,8 @@ type RenderRequest = { props?: Record<string, unknown> };
 /** What the page gives the renderer. */
 export type RenderHook = {
   config: VideoConfig;
+  /** The scenes given to `defineVideo`, for `ashlar-motion check`. */
+  scenes(): { name: string; start: number; durationInFrames: number; overlap: number }[];
   /** Show a frame and wait for its images, clips and other held work. */
   seek(frame: number, timeout: number): Promise<void>;
   /** List the sounds in every frame of the range, without waiting for pictures. */

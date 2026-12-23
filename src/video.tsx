@@ -1,17 +1,42 @@
-import { createSignal, flush, onCleanup, onSettled } from "solid-js";
+import { createMemo, createRoot, createSignal, flush, onCleanup, onSettled } from "solid-js";
 import { render, type JSX } from "@solidjs/web";
 import { currentSounds } from "./audio.ts";
-import { Composition } from "./components.tsx";
+import { Composition, type Scene } from "./components.tsx";
 import { PlayerControls, playerKeys } from "./controls.tsx";
+import { describeScenes } from "./editable.ts";
+import { editorHost, openInEditor } from "./editor-stage.tsx";
 import { createPlayer } from "./player.ts";
 import { exposeToRenderer, isRendering, settled } from "./runtime.ts";
 import { createTimeline } from "./timeline.ts";
-import type { VideoConfig } from "./time.ts";
+import { layoutSeries, type VideoConfig } from "./time.ts";
 
-export type Video = { config: VideoConfig; scene: () => JSX.Element };
+export type Video = {
+  config: VideoConfig;
+  scene: () => JSX.Element;
+  /** The scenes on the editor's timeline. */
+  scenes?: readonly Scene[];
+};
 
-export function defineVideo(config: VideoConfig, scene: () => JSX.Element): Video {
-  return { config, scene };
+/** Give `scenes` instead of `durationInFrames` for a video that is as long as its scenes. */
+export function defineVideo(
+  config:
+    | VideoConfig
+    | (Omit<VideoConfig, "durationInFrames"> & { scenes: readonly Scene[] }),
+  scene: () => JSX.Element,
+): Video {
+  if (!("scenes" in config)) return { config, scene };
+  const { scenes, ...rest } = config;
+  const duration = createRoot(() => createMemo(() => layoutSeries(scenes).durationInFrames));
+  return {
+    scenes,
+    scene,
+    config: {
+      ...rest,
+      get durationInFrames() {
+        return duration();
+      },
+    },
+  };
 }
 
 const fixed = ({ width, height }: VideoConfig) => ({
@@ -77,10 +102,12 @@ export function Player(props: {
  * `ashlar-motion render` gets the bare stage.
  */
 export function startVideo(video: Video, element: HTMLElement = document.body) {
+  const host = editorHost();
+  if (host && !isRendering()) return openInEditor(video, host, element);
   if (!isRendering())
     return render(() => <Player video={video} autoplay pageKeys />, element);
 
-  const { config, scene } = video;
+  const { config, scene, scenes = [] } = video;
   const timeline = createTimeline(config);
   const stage = document.createElement("div");
   Object.assign(stage.style, fixed(config), { position: "fixed", inset: "0 auto auto 0" });
@@ -97,6 +124,10 @@ export function startVideo(video: Video, element: HTMLElement = document.body) {
   const show = (frame: number) => timeline.seek(frame / config.fps);
   exposeToRenderer({
     config,
+    scenes: () =>
+      describeScenes(scenes).map(({ name, start, durationInFrames, overlap }) => {
+        return { name, start, durationInFrames, overlap };
+      }),
     async seek(frame, timeout) {
       show(frame);
       await document.fonts.ready;

@@ -21,7 +21,9 @@
   },
   "files": [
     "dist",
-    "renderer"
+    "renderer",
+    "skills",
+    "template"
   ],
   "type": "module",
   "exports": {
@@ -46,9 +48,10 @@
     "dev": "vite example",
     "render": "pnpm run build && node bin/ashlar-motion.mjs render example/dist example/demo.mp4",
     "test:package": "node scripts/try-package.mjs",
-    "test:render": "node --test test/render/*.test.mjs",
+    "test:render": "node scripts/build.mjs --editor && node --test test/render/*.test.mjs",
     "build:package": "node scripts/build.mjs",
-    "prepack": "node scripts/build.mjs"
+    "prepack": "node scripts/build.mjs",
+    "edit": "node scripts/build.mjs --editor && node bin/ashlar-motion.mjs edit example"
   },
   "packageManager": "pnpm@12.7.0",
   "devDependencies": {

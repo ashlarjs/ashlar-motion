@@ -100,6 +100,17 @@ after(async () => {
 });
 
 group("render", { concurrency: 3 }, () => {
+test("a browser that has to be killed does not keep the process open", { skip: process.platform === "win32" }, async () => {
+  // It ignores the request to close, and leaves a helper that holds its pipes.
+  const stuck = at("stuck-browser");
+  await writeFile(stuck, "#!/bin/sh\nsleep 20 &\nexec sleep 30\n", { mode: 0o755 });
+  const module = new URL("../../renderer/browser.mjs", import.meta.url).href;
+  const script = `const { launch } = await import(${JSON.stringify(module)}); await (await launch(${JSON.stringify(stuck)})).close();`;
+  const started = performance.now();
+  execFileSync(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" });
+  assert.ok(performance.now() - started < 15_000);
+});
+
 test("writes every frame of an MP4 at the right length", async () => {
   const { seconds, ...rest } = await describe(at("count.mp4"));
   assert.deepEqual(rest, { frames: 40, video: "avc", audio: null });

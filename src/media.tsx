@@ -37,16 +37,22 @@ function useSound(props: SoundProps & { muted?: boolean }, optional: boolean) {
     onCleanup(registerSound(cue));
     return;
   }
+  const { tracks } = root;
+  if (tracks) {
+    tracks.sounds.add(cue);
+    onCleanup(() => tracks.sounds.delete(cue));
+    return;
+  }
 
   const audio = new Audio();
   audio.preload = "auto";
   onCleanup(() => audio.pause());
   createEffect(
-    () => ({ cue: cue(), playing: root.playing(), local: frame() }),
-    ({ cue, playing, local }) => {
+    () => ({ cue: cue(), playing: root.playing(), local: frame(), master: root.volume() }),
+    ({ cue, playing, local, master }) => {
       if (!cue || !playing) return void audio.pause();
       if (audio.src !== cue.src) audio.src = cue.src;
-      audio.volume = Math.min(1, cue.volume);
+      audio.volume = Math.min(1, cue.volume * master);
       audio.playbackRate = cue.playbackRate;
       const time = cue.trimStart + (local / fps) * cue.playbackRate;
       if (audio.duration <= time) return void audio.pause();
@@ -108,6 +114,7 @@ export function Clip(props: ClipProps) {
     disposed = false;
   let opened: { src: string; sink: ReturnType<typeof openClip> } | undefined;
   useSound(props, true);
+  if (useRoot().tracks) return null;
 
   // Draws the newest request only, so a slow preview skips frames and never falls behind.
   async function draw() {
