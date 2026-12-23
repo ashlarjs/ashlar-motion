@@ -37,6 +37,12 @@ function useSound(props: SoundProps & { muted?: boolean }, optional: boolean) {
     onCleanup(registerSound(cue));
     return;
   }
+  const { tracks } = root;
+  if (tracks) {
+    tracks.sounds.add(cue);
+    onCleanup(() => tracks.sounds.delete(cue));
+    return;
+  }
 
   const audio = new Audio();
   audio.preload = "auto";
@@ -108,6 +114,7 @@ export function Clip(props: ClipProps) {
     disposed = false;
   let opened: { src: string; sink: ReturnType<typeof openClip> } | undefined;
   useSound(props, true);
+  if (useRoot().tracks) return null;
 
   // Draws the newest request only, so a slow preview skips frames and never falls behind.
   async function draw() {

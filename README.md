@@ -95,6 +95,35 @@ The transitions are `fade`, `slide`, `push`, `wipe` and `zoom`. `slide`, `push` 
 - `Freeze` holds its children on one `frame`.
 - `useDuration()` returns an accessor for the length of the nearest `Sequence`, `Series` scene or `Loop`. Use it to time exits.
 
+## Edit visually
+
+```sh
+pnpm exec ashlar-motion edit path/to/video
+```
+
+This opens a video folder in an editor, on your computer only. You can scrub through the film strip, change a scene's length and settings, and export. Declare what the editor may change with `editable`, and put an `edits.json` file containing `{}` next to `index.html`:
+
+```tsx
+import edits from "./edits.json"
+
+const scenes = editable(edits, {
+  title: {
+    durationInFrames: 60,
+    settings: {
+      words: "Hello",
+      color: "#ff8a4c",
+      size: { value: 80, min: 20, max: 200 },
+      align: { value: "left", options: ["left", "center"] },
+    },
+    render: (settings) => <Title {...settings} />,
+  },
+})
+
+startVideo(defineVideo({ fps: 30, width: 1280, height: 720, scenes }, () => <Series scenes={scenes} />))
+```
+
+The defaults stay in your code. The editor saves only what differs from them in `edits.json`, and `ashlar-motion render` uses the same file. Exports go to a `renders` folder next to the video. In this repository, `pnpm run edit` opens the example.
+
 ## Animate values
 
 - `interpolate(frame(), [0, 20, 60], [0, 1, 0], easeOut)` takes two or more keyframes. The ease applies to each segment, and the value holds before the first and after the last.

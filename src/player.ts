@@ -5,7 +5,8 @@ type Timeline = { frame: Accessor<number>; config: VideoConfig; seek: (seconds: 
 
 /** Wall-clock playback in a browser. It loops, and starts paused until `play()`. */
 export function createPlayer(timeline: Timeline) {
-  const { fps, durationInFrames } = timeline.config;
+  const { config } = timeline;
+  const { fps } = config;
   const [playing, setPlaying] = createSignal(false);
   let running = false,
     id = 0,
@@ -18,7 +19,7 @@ export function createPlayer(timeline: Timeline) {
   function tick(now: number) {
     // Floor, not seek()'s rounding: each frame stays up for its full interval.
     const elapsed = Math.floor((Math.max(0, now - origin) / 1000) * fps + 1e-6);
-    timeline.seek((elapsed % durationInFrames) / fps);
+    timeline.seek((elapsed % config.durationInFrames) / fps);
     id = requestAnimationFrame(tick);
   }
   function setRunning(next: boolean) {

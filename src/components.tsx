@@ -1,12 +1,19 @@
 import { createContext, useContext, For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import type { SoundCue } from "./audio.ts";
+import type { Caption } from "./captions.ts";
 import type { Transition } from "./transitions.ts";
 import { layoutSeries, localFrame, loopFrame, type SceneTiming, type VideoConfig } from "./time.ts";
 
 const Clock = createContext<Accessor<number>>();
 const Config = createContext<VideoConfig>();
 const Duration = createContext<Accessor<number>>();
-type Root = { frame: Accessor<number>; playing: Accessor<boolean> };
+/** Filled by sounds and captions when the editor reads a video instead of showing it. */
+export type Tracks = {
+  sounds: Set<() => SoundCue | null>;
+  captions: Set<() => { anchor: number; caption: Caption } | null>;
+};
+type Root = { frame: Accessor<number>; playing: Accessor<boolean>; tracks?: Tracks };
 const Root = createContext<Root>();
 const Frozen = createContext(false);
 /** Composition-wide clock state, for media that must follow it. */
@@ -22,10 +29,17 @@ export function Composition(props: {
   config: VideoConfig;
   /** Whether a player is running. Sounds stay silent without it. */
   playing?: Accessor<boolean>;
+  tracks?: Tracks;
   children: JSX.Element;
 }) {
   return (
-    <Root value={{ frame: () => props.frame(), playing: () => props.playing?.() ?? false }}>
+    <Root
+      value={{
+        frame: () => props.frame(),
+        playing: () => props.playing?.() ?? false,
+        tracks: props.tracks,
+      }}
+    >
       <Config value={props.config}>
         <Duration value={() => props.config.durationInFrames}>
           <Clock value={props.frame}>{props.children}</Clock>

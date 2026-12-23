@@ -1,9 +1,15 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
+import { edit } from "../renderer/editor.mjs";
 import { render } from "../renderer/index.mjs";
 
-const help = `Usage: ashlar-motion render <built folder> <output> [options]
+const help = `Usage:
+  ashlar-motion edit <video folder> [--port <n>]
+  ashlar-motion render <built folder> <output> [options]
+
+edit opens a visual editor for a folder with index.html, on this computer only.
+render writes a video.
 
 The output name decides the format: .mp4, .webm, .mov (ProRes), .gif, .png (one frame), or a
 folder for a PNG sequence.
@@ -24,7 +30,7 @@ try {
     allowPositionals: true,
     options: {
       ...Object.fromEntries(
-        ["frame", "from", "to", "every", "scale", "quality", "props", "workers", "timeout", "browser"].map(
+        ["frame", "from", "to", "every", "scale", "quality", "props", "workers", "timeout", "browser", "port"].map(
           (name) => [name, { type: "string" }],
         ),
       ),
@@ -35,6 +41,10 @@ try {
   const [command, input, output, ...rest] = positionals;
   if (values.help) {
     console.log(help);
+  } else if (command === "edit" && input && !output) {
+    const port = values.port === undefined ? undefined : Number(values.port);
+    const { url } = await edit({ input, port, browser: values.browser });
+    console.log(`Editor: ${url}\nPress Ctrl+C to stop.`);
   } else if (command !== "render" || !input || !output || rest.length > 0) {
     console.error(help);
     process.exitCode = 2;

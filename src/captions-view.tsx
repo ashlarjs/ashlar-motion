@@ -1,7 +1,7 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For, onCleanup, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { captionAt, type Caption } from "./captions.ts";
-import { useCurrentFrame, useVideoConfig } from "./components.tsx";
+import { useCurrentFrame, useRoot, useVideoConfig } from "./components.tsx";
 
 /**
  * Shows the caption for the current time, and highlights the spoken word when
@@ -20,6 +20,17 @@ export function Captions(props: {
   // A hair past the frame, so rounding never delays a caption that starts exactly on it.
   const time = () => (frame() + 0.001) / fps;
   const caption = createMemo(() => captionAt(props.captions, time()));
+  const root = useRoot();
+  const { tracks } = root;
+  if (tracks) {
+    const read = () => {
+      const current = caption();
+      return current ? { anchor: root.frame() - frame(), caption: current } : null;
+    };
+    tracks.captions.add(read);
+    onCleanup(() => tracks.captions.delete(read));
+    return null;
+  }
   return (
     <Show when={caption()}>
       {(current) => (

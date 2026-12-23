@@ -11,5 +11,5 @@
     "jsx": "preserve",
     "jsxImportSource": "@solidjs/web"
   },
-  "include": ["src", "example"]
+  "include": ["src", "example", "editor"]
 }

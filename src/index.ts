@@ -20,4 +20,5 @@ export {
   useVideoConfig,
   type Scene,
 } from "./components.tsx";
+export { editable, type Edits, type EditableScene, type Setting } from "./editable.ts";
 export { getInputProps, holdFrame, isRendering } from "./runtime.ts";

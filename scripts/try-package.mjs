@@ -1,5 +1,5 @@
 // Packs the package, installs it in a new project, type-checks a video and renders it.
-import { execSync } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,31 @@ const { devDependencies, packageManager } = JSON.parse(
   await readFile(join(root, "package.json"), "utf8"),
 );
 const project = await mkdtemp(join(tmpdir(), "ashlar-motion-package-"));
+/** Start the installed editor, and load its page and the video in it. */
+async function openEditor() {
+  const command = join(project, "node_modules/@ashlarjs/motion/bin/ashlar-motion.mjs");
+  const editor = spawn(process.execPath, [command, "edit", "."], {
+    ...{ cwd: project, stdio: ["ignore", "pipe", "inherit"] },
+  });
+  try {
+    const url = await new Promise((resolve, reject) => {
+      editor.on("exit", (code) => reject(new Error(`The editor stopped (${code})`)));
+      let text = "";
+      editor.stdout.on("data", (chunk) => {
+        const found = /Editor: (\S+)\s/.exec((text += chunk));
+        if (found) resolve(found[1]);
+      });
+    });
+    for (const address of [url, new URL("/", url), new URL("/main.tsx", url)]) {
+      const { status } = await fetch(address);
+      if (status !== 200) throw new Error(`${address} answered ${status}`);
+    }
+  } finally {
+    const stopped = new Promise((resolve) => editor.once("close", resolve));
+    editor.kill();
+    await stopped;
+  }
+}
 const run = (command, cwd = project) => execSync(command, { cwd, stdio: "inherit" });
 try {
   await mkdir(join(project, "packed"));
@@ -55,9 +80,10 @@ if (frames !== 1) throw new Error("Expected one frame");`,
   run("pnpm exec vite build");
   run("pnpm exec ashlar-motion render dist video.mp4");
   run("node render.js");
+  await openEditor();
   for (const name of ["video.mp4", "node.png"])
     if ((await stat(join(project, name))).size === 0) throw new Error(`${name} is empty`);
-  console.log("The packed package installs, type-checks and renders.");
+  console.log("The packed package installs, type-checks, renders and opens the editor.");
 } finally {
   await rm(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

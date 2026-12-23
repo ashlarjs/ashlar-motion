@@ -30,6 +30,7 @@ const mediabunny = fileURLToPath(import.meta.resolve("mediabunny")).replace(
  * @param {Record<string, unknown>} [options.props] Read in the video with `getInputProps`.
  * @param {number} [options.timeout] Milliseconds to wait for one frame's images and clips.
  * @param {string} [options.browser] Path to Chrome.
+ * @param {AbortSignal} [options.signal] Stops the render.
  * @param {(done: number, total: number) => void} [options.onProgress]
  */
 export async function render(options) {
@@ -106,6 +107,7 @@ export async function render(options) {
   let browser;
   let failed = false;
   try {
+    options.signal?.throwIfAborted();
     browser = await launch(findBrowser(options.browser));
     const errors = [];
     const script = `window.__ashlarMotionRender = ${JSON.stringify({ props: options.props })}`;
@@ -161,6 +163,7 @@ export async function render(options) {
       done = 0;
     async function capture(page) {
       while (!failed && next < count) {
+        options.signal?.throwIfAborted();
         const index = next++;
         await page.run(
           (at, timeout) => window.__ashlarMotion.seek(at, timeout),
