@@ -27,7 +27,8 @@ export async function edit({ input, port, browser }) {
   const editsFile = join(root, "edits.json");
   const name = basename(root);
   let written;
-  let exporting = false;
+  /** The export that runs now: its stop signal, and a promise for when it has cleaned up. */
+  let running;
 
   async function save(edits) {
     if (typeof edits !== "object" || edits === null || Array.isArray(edits))
@@ -70,9 +71,12 @@ export async function edit({ input, port, browser }) {
       return response.writeHead(204).end();
     }
     if (path !== "export") return response.writeHead(404).end();
-    if (exporting) return json(response, { error: "Another export is running" }, 409);
-    exporting = true;
+    // A cancelled export needs a moment to close its browser.
+    while (running?.signal.aborted) await running.ended;
+    if (running) return json(response, { error: "Another export is running" }, 409);
     const stop = new AbortController();
+    const { promise: ended, resolve: end } = Promise.withResolvers();
+    running = { signal: stop.signal, ended };
     response.on("close", () => stop.abort(new Error("Cancelled")));
     response.writeHead(200, { "content-type": "application/x-ndjson" });
     const report = (line) => response.writable && response.write(`${JSON.stringify(line)}\n`);
@@ -81,7 +85,8 @@ export async function edit({ input, port, browser }) {
     } catch (error) {
       report({ error: error.message });
     } finally {
-      exporting = false;
+      running = undefined;
+      end();
       response.end();
     }
   }

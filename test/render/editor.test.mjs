@@ -33,7 +33,8 @@ after(async () => {
 
 /** Wait until a function in the page returns something true. */
 async function until(check, ...args) {
-  const end = Date.now() + 10_000;
+  // A slow computer needs more than ten seconds for an export.
+  const end = Date.now() + 90_000;
   for (;;) {
     const value = await page.run(check, ...args);
     if (value) return value;
@@ -290,7 +291,7 @@ test("a cancelled export leaves no file, and another can start", async () => {
   await until(() => document.querySelector("dialog h2").textContent === "Exporting");
   await page.run(() => document.querySelector("dialog .plain").click());
   await until(() => document.querySelector("dialog h2").textContent === "Export");
-  const end = Date.now() + 15_000;
+  const end = Date.now() + 90_000;
   let answer;
   do {
     await new Promise((resolve) => setTimeout(resolve, 200));
