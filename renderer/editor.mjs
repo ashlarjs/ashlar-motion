@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { realpath, rename, stat, writeFile } from "node:fs/promises";
+import { readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { render } from "./index.mjs";
@@ -27,6 +27,9 @@ export async function edit({ input, port, browser }) {
   const editsFile = join(root, "edits.json");
   const name = basename(root);
   let written;
+  /** What the file held when Vite last reported a change. */
+  let noticed;
+  let look;
   /** The export that runs now: its stop signal, and a promise for when it has cleaned up. */
   let running;
 
@@ -37,6 +40,13 @@ export async function edit({ input, port, browser }) {
     written = `${JSON.stringify(edits, null, 2)}\n`;
     await writeFile(`${editsFile}.partial`, written);
     await rename(`${editsFile}.partial`, editsFile);
+    // Vite reports two changes within 50 ms as one, so an outside change right after this one
+    // would be missed. Look again a little later.
+    clearTimeout(look);
+    look = setTimeout(async () => {
+      const now = await readFile(editsFile, "utf8").catch(() => written);
+      if (now !== written && now !== noticed) server.watcher.emit("change", editsFile);
+    }, 200);
   }
 
   async function exportVideo({ format, scale }, signal, report) {
@@ -109,14 +119,21 @@ export async function edit({ input, port, browser }) {
         },
         // The editor already shows what it saved, so only an outside change reloads the video.
         async handleHotUpdate({ file, read }) {
-          if (resolve(file) === editsFile && (await read()) === written) return [];
+          if (resolve(file) !== editsFile) return;
+          noticed = await read();
+          if (noticed === written) return [];
         },
       },
     ],
   });
   await server.listen();
   const { port: actual } = server.httpServer.address();
-  return { url: `http://127.0.0.1:${actual}${base}`, close: () => server.close() };
+  return { url: `http://127.0.0.1:${actual}${base}`, close };
+
+  function close() {
+    clearTimeout(look);
+    return server.close();
+  }
 }
 
 function json(response, value, status = 200) {
