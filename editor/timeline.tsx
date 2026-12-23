@@ -1,23 +1,27 @@
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from "solid-js";
 import type { SceneInfo } from "../src/editable.ts";
-import { Icon } from "./icon.tsx";
+import type { Picture } from "../src/editor-stage.tsx";
+import { fileName } from "./browser.tsx";
+import { Icon, type IconName } from "./icon.tsx";
+import { clock, IconButton, Pictures } from "./parts.tsx";
 import { limits, type Session, type SoundRun } from "./session.ts";
 
-const stripHeight = 76;
+const nameHeight = 24;
+const stripHeight = 56;
+const waveHeight = 44;
+/** Room before the first frame, so the playhead's flag fits. */
+const inset = 14;
 /** Closest zoom, in pixels per frame. */
 const closest = 32;
 /** The drawn part grows and moves in steps, so that most scrolling draws nothing new. */
 const step = 512;
-const waveHeight = 44;
+/** Pixels within which a dragged edge jumps to something. */
+const reach = 6;
 
 /** Seconds between labels, so that they never crowd. */
 function interval(pixelsPerSecond: number) {
-  return [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => s * pixelsPerSecond >= 64) ?? 1200;
-}
-function clock(frame: number, fps: number) {
-  const seconds = Math.floor(frame / fps);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}.${pad(frame % fps)}`;
+  const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+  return steps.find((seconds) => seconds * pixelsPerSecond >= 72) ?? 1200;
 }
 
 /** Sounds share a row unless they play at the same time. */
@@ -40,7 +44,7 @@ function moment(second: number) {
   return `${Math.floor(second / 60)}:${rest < 10 ? "0" : ""}${rest}`;
 }
 
-/** Transport, ruler, film strip, captions and sound, all on one time scale. */
+/** Scenes, captions and sounds as tracks on one time scale. */
 export function Timeline(props: { session: Session }) {
   const { session } = props;
   const [room, setRoom] = createSignal(0);
@@ -48,6 +52,7 @@ export function Timeline(props: { session: Session }) {
   const [held, setHeld] = createSignal<number>();
   const fps = () => session.config()?.fps ?? 30;
   const total = () => session.config()?.durationInFrames ?? 1;
+  const ratio = () => (session.config()?.width ?? 16) / (session.config()?.height ?? 9);
   // Pixels per frame, or nothing to fit the whole video.
   const [zoom, setZoom] = createSignal<number>();
   const [scrolled, setScrolled] = createSignal(0);
@@ -58,12 +63,14 @@ export function Timeline(props: { session: Session }) {
   const to = createMemo(() => (Math.ceil((scrolled() + room()) / step) + 1) * step);
   const width = () => total() * scale();
   let area!: HTMLDivElement;
+  let heads!: HTMLDivElement;
   let lanes!: HTMLDivElement;
 
   onSettled(() => {
-    const observer = new ResizeObserver(() => setRoom(area.clientWidth - 40));
+    const measure = () => setRoom(Math.max(1, area.clientWidth - heads.offsetWidth - inset * 2));
+    const observer = new ResizeObserver(measure);
     observer.observe(area);
-    const stop = session.onStrip(() => session.resizeStrip(untrack(drawn)));
+    observer.observe(heads);
     // Not passive, because it replaces the browser's own page zoom.
     area.addEventListener("wheel", wheel, { passive: false });
     window.addEventListener("keydown", keys);
@@ -71,11 +78,8 @@ export function Timeline(props: { session: Session }) {
       area.removeEventListener("wheel", wheel);
       window.removeEventListener("keydown", keys);
       observer.disconnect();
-      stop();
     };
   });
-  const drawn = () => ({ height: stripHeight, pixelsPerFrame: scale(), from: from(), to: to() });
-  createEffect(drawn, (size) => session.resizeStrip(size));
   // Follow the playhead when it leaves the visible part.
   createEffect(session.frame, (frame) => {
     const x = (frame + 0.5) * untrack(scale);
@@ -100,20 +104,66 @@ export function Timeline(props: { session: Session }) {
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
     const { left } = area.getBoundingClientRect();
-    zoomBy(Math.exp(-event.deltaY * 0.01), event.clientX - left - 20);
+    zoomBy(Math.exp(-event.deltaY * 0.01), event.clientX - left - heads.offsetWidth - inset);
   }
   function keys(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (target.closest("input, textarea, select, dialog")) return;
+    if (target.closest("input, textarea, select, dialog, [popover]")) return;
     if (event.key === "+" || event.key === "=") zoomBy(1.5);
     else if (event.key === "-") zoomBy(1 / 1.5);
     else if (event.key === "0") setZoom(undefined);
   }
 
+  /** A scene's place on the track: until the next one starts. */
+  const until = (index: number) => session.scenes()[index + 1]?.start ?? total();
   const [moving, setMoving] = createSignal<{ id: number; by: number; to: number }>();
+  /** Where each scene is drawn. While one is dragged, the others make room for it. */
+  const places = createMemo(() => {
+    const all = session.scenes().map((scene, index) => ({
+      id: scene.id,
+      x: scene.start * scale(),
+      width: (until(index) - scene.start) * scale(),
+      slot: scene.start * scale(),
+    }));
+    const drag = moving();
+    const dragged = drag && all.find(({ id }) => id === drag.id);
+    if (!dragged) return all;
+    const order = all.filter((place) => place !== dragged);
+    order.splice(drag.to, 0, dragged);
+    let x = 0;
+    for (const place of order) {
+      place.slot = x;
+      place.x = place === dragged ? place.x + drag.by : x;
+      x += place.width;
+    }
+    return all;
+  });
+  const pictures = createMemo(() => {
+    const drag = moving();
+    const wide = Math.round(stripHeight * ratio());
+    const list: Picture[] = [];
+    if (!(room() > 1) || !(wide > 0)) return list;
+    session.scenes().forEach((scene, index) => {
+      const place = places()[index]!;
+      const first = Math.max(0, Math.floor((from() - place.x) / wide));
+      const end = Math.min(Math.ceil(place.width / wide), Math.ceil((to() - place.x) / wide));
+      for (let i = first; i < end; i++)
+        list.push({
+          id: `${scene.id}.${i}`,
+          frame: Math.min(until(index) - 1, scene.start + ((i + 0.5) * wide) / scale()),
+          x: place.x + i * wide,
+          y: 0,
+          width: Math.min(wide, place.width - i * wide),
+          height: stripHeight,
+          glide: drag && drag.id !== scene.id,
+        });
+    });
+    return list;
+  });
+
   let moved = false;
-  /** Drag a scene by its name. A line shows where it will go. */
+  /** Drag a scene by its name. */
   function move(event: PointerEvent, scene: SceneInfo, index: number) {
     moved = false;
     if (event.button !== 0 || scene.key === undefined || session.scenes().length < 2) return;
@@ -126,10 +176,8 @@ export function Timeline(props: { session: Session }) {
         if (!moved && Math.abs(by) < 5) return;
         moved = true;
         const at = (event.clientX - lanes.getBoundingClientRect().left) / scale();
-        const others = session.scenes().filter(({ id }) => id !== scene.id);
-        const to = others.filter((other) => {
-          const place = session.scenes().indexOf(other);
-          return at > (other.start + until(place)) / 2;
+        const to = session.scenes().filter((other, place) => {
+          return other.id !== scene.id && at > (other.start + until(place)) / 2;
         }).length;
         setMoving({ id: scene.id, by, to });
       },
@@ -145,20 +193,11 @@ export function Timeline(props: { session: Session }) {
       () => setMoving(undefined),
     );
   }
-  /** Where the line goes, or nothing when dropping changes nothing. */
-  const drop = () => {
-    const now = moving();
-    if (!now) return;
-    const index = session.scenes().findIndex(({ id }) => id === now.id);
-    if (now.to === index) return;
-    return now.to < index ? session.scenes()[now.to]!.start : until(now.to);
-  };
 
-  const frameUnder = (event: PointerEvent) =>
-    Math.max(
-      0,
-      Math.min(total() - 1, Math.floor((event.clientX - lanes.getBoundingClientRect().left) / scale())),
-    );
+  const frameUnder = (event: PointerEvent) => {
+    const x = event.clientX - lanes.getBoundingClientRect().left;
+    return Math.max(0, Math.min(total() - 1, Math.floor(x / scale())));
+  };
   function drag(
     event: PointerEvent,
     move: (event: PointerEvent) => void,
@@ -182,6 +221,7 @@ export function Timeline(props: { session: Session }) {
     if (index >= 0) session.select(index);
     drag(event, go);
   }
+  const [snapped, setSnapped] = createSignal<number>();
   function trim(event: PointerEvent, scene: SceneInfo, index: number) {
     if (event.button !== 0) return;
     event.stopPropagation();
@@ -190,162 +230,195 @@ export function Timeline(props: { session: Session }) {
     setHeld(scale());
     const start = event.clientX;
     const { durationInFrames } = scene;
+    const edge = until(index);
     const { shortest } = limits(session.scenes(), index);
+    // Line up with the playhead, a caption or a sound.
+    const targets = [
+      session.frame(),
+      ...session.captions().flatMap(({ from, to }) => [Math.round(from), Math.round(to)]),
+      ...session.sounds().flatMap(({ from, volumes }) => [from, from + volumes.length]),
+    ];
     drag(
       event,
       (event) => {
-        const frames = Math.round((event.clientX - start) / scale());
-        session.setTiming(scene, "durationInFrames", Math.max(shortest, durationInFrames + frames));
+        const wanted = edge + (event.clientX - start) / scale();
+        const near = targets.find((at) => Math.abs(at - wanted) * scale() <= reach);
+        const length = durationInFrames + (near ?? Math.round(wanted)) - edge;
+        setSnapped(near !== undefined && length >= shortest ? near : undefined);
+        session.setTiming(scene, "durationInFrames", Math.max(shortest, length));
       },
       () => {
+        setSnapped(undefined);
         setHeld(undefined);
         session.commit();
       },
     );
   }
 
+  const every = () => interval(fps() * scale());
   const labels = () => {
-    const every = interval(fps() * scale());
-    const last = Math.floor((total() - 1) / fps() / every);
-    const spacing = every * fps() * scale();
+    const spacing = every() * fps() * scale();
+    const last = Math.floor((total() - 1) / fps() / every());
     const first = Math.max(0, Math.floor(from() / spacing));
     const count = Math.min(last, Math.ceil(to() / spacing)) - first + 1;
-    return Array.from({ length: Math.max(0, count) }, (_, i) => +((first + i) * every).toFixed(1)).filter(
-      // The last label needs room.
-      (second) => second === 0 || second * fps() * scale() < width() - 24,
-    );
+    return Array.from({ length: Math.max(0, count) }, (_, i) => {
+      return +((first + i) * every()).toFixed(1);
+    }).filter((second) => second === 0 || second * fps() * scale() < width() - 32);
   };
-  /** A scene's place on the strip: until the next one starts. */
-  const until = (index: number) => session.scenes()[index + 1]?.start ?? total();
+  const [hover, setHover] = createSignal<number>();
+  const x = (frame: number) => `translateX(${(frame + 0.5) * scale()}px)`;
+  const soundRows = createMemo(() => rows(session.sounds()));
 
   return (
-    <section class="timeline" aria-label="Timeline">
-      <div class="transport">
-        <button
-          type="button"
-          class="play"
-          aria-label={session.playing() ? "Pause" : "Play"}
-          onClick={() => session.toggle()}
-        >
-          <Icon name={session.playing() ? "pause" : "play"} />
-        </button>
-        <p class="time">{clock(session.frame(), fps())}</p>
-        <p class="time quiet">{clock(total(), fps())}</p>
-        <span class="space" />
-        <p class="quiet">{`Frame ${session.frame()}`}</p>
-        <div class="zoom">
-          <button
-            type="button"
-            class="icon"
-            aria-label="Zoom out"
-            title="Zoom out"
-            disabled={scale() <= fit()}
-            onClick={() => zoomBy(1 / 1.5)}
-          >
-            <Icon name="minus" />
-          </button>
-          <button
-            type="button"
-            class="icon"
-            aria-label="Zoom in"
-            title="Zoom in"
-            disabled={scale() >= Math.max(closest, fit())}
-            onClick={() => zoomBy(1.5)}
-          >
-            <Icon name="plus" />
-          </button>
-        </div>
-      </div>
+    <section class="timeline panel" aria-label="Timeline">
       <div class="scroll" ref={area} onScroll={() => setScrolled(area.scrollLeft)}>
-        <div class="lanes" ref={lanes} style={{ width: `${width()}px` }}>
-          <div class="ruler" onPointerDown={scrub}>
+        <div class="heads" ref={heads}>
+          <div class="zoom">
+            <IconButton
+              icon="minus"
+              label="Zoom out"
+              keys="−"
+              disabled={scale() <= fit()}
+              onClick={() => zoomBy(1 / 1.5)}
+            />
+            <IconButton
+              icon="plus"
+              label="Zoom in"
+              keys="+"
+              disabled={scale() >= Math.max(closest, fit())}
+              onClick={() => zoomBy(1.5)}
+            />
+            <IconButton
+              icon="fit"
+              label="Fit the whole video"
+              keys="0"
+              disabled={scale() <= fit()}
+              onClick={() => setZoom(undefined)}
+            />
+          </div>
+          <Head icon="film" name="Scenes" height={nameHeight + stripHeight} />
+          <Show when={session.captions().length > 0}>
+            <Head icon="captions" name="Captions" height={28} />
+          </Show>
+          <For each={soundRows()} keyed={false}>
+            {(_, index) => (
+              <Head
+                icon="wave"
+                name={soundRows().length > 1 ? `Sound ${index + 1}` : "Sound"}
+                height={waveHeight}
+              />
+            )}
+          </For>
+        </div>
+        <div
+          class={["lanes", { sorting: moving() !== undefined }]}
+          ref={lanes}
+          style={{ width: `${width()}px`, margin: `0 ${inset}px` }}
+          onPointerMove={(event) =>
+            setHover(event.pointerType === "mouse" && !event.buttons ? frameUnder(event) : undefined)
+          }
+          onPointerLeave={() => setHover(undefined)}
+        >
+          <div
+            class="ruler"
+            style={{ "--major": `${every() * fps() * scale()}px` }}
+            onPointerDown={scrub}
+          >
             <For each={labels()}>
               {(second) => (
-                <span style={{ left: `${second * fps() * scale()}px` }}>
-                  {second < 60 ? `${second}s` : moment(second)}
-                </span>
+                <span style={{ left: `${second * fps() * scale()}px` }}>{moment(second)}</span>
               )}
             </For>
           </div>
-          <div class="names">
+          <div class="track">
+            <Show when={moving()}>
+              {(drag) => {
+                const slot = () => places().find(({ id }) => id === drag().id);
+                return (
+                  <i
+                    class="drop"
+                    style={{ left: `${slot()?.slot ?? 0}px`, width: `${slot()?.width ?? 0}px` }}
+                  />
+                );
+              }}
+            </Show>
+            <div class="names" style={{ height: `${nameHeight}px` }}>
+              <For each={session.scenes()} keyed={false}>
+                {(scene, index) => (
+                  <button
+                    type="button"
+                    aria-pressed={session.selected() === index ? "true" : "false"}
+                    aria-keyshortcuts={scene().key && "Alt+ArrowLeft Alt+ArrowRight"}
+                    class={{ movable: !!scene().key, moving: moving()?.id === scene().id }}
+                    onPointerDown={(event) => move(event, scene(), index)}
+                    onKeyDown={(event) => {
+                      const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+                      const to = index + (by ?? 0);
+                      if (!event.altKey || !by || !scene().key) return;
+                      event.preventDefault();
+                      if (to < 0 || to >= session.scenes().length) return;
+                      const names = event.currentTarget.parentElement!;
+                      session.select(index);
+                      session.move(scene(), to);
+                      names.querySelectorAll("button")[to]?.focus();
+                    }}
+                    style={{
+                      left: `${places()[index]?.x ?? 0}px`,
+                      width: `${places()[index]?.width ?? 0}px`,
+                    }}
+                    onClick={() => (moved ? (moved = false) : session.open(index))}
+                  >
+                    <span>{scene().name}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+            <div class="strip" style={{ height: `${stripHeight}px` }} onPointerDown={scrub}>
+              <Pictures session={session} name="strip" list={pictures} />
+              <For each={session.scenes()} keyed={false}>
+                {(scene, index) => (
+                  <>
+                    <Show when={scene().overlap > 0 && !moving()}>
+                      <svg
+                        class="transition"
+                        viewBox="0 0 1 1"
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                        style={{
+                          left: `${scene().start * scale()}px`,
+                          width: `${scene().overlap * scale()}px`,
+                        }}
+                      >
+                        <path class="dim" d="M0 0H1L0 1Z" />
+                        <path class="edge" d="M1 0L0 1" />
+                      </svg>
+                    </Show>
+                    <Show when={scene().key !== undefined && !moving()}>
+                      <i
+                        class={["trim", { active: session.selected() === index }]}
+                        style={{ left: `${until(index) * scale()}px` }}
+                        onPointerDown={(event) => trim(event, scene(), index)}
+                      />
+                    </Show>
+                  </>
+                )}
+              </For>
+            </div>
             <For each={session.scenes()} keyed={false}>
               {(scene, index) => (
-                <button
-                  type="button"
-                  aria-pressed={session.selected() === index ? "true" : "false"}
-                  aria-keyshortcuts={scene().key && "Alt+ArrowLeft Alt+ArrowRight"}
-                  title={scene().key && "Drag to move, or press Alt and an arrow key"}
-                  class={{ movable: !!scene().key, moving: moving()?.id === scene().id }}
-                  onPointerDown={(event) => move(event, scene(), index)}
-                  onKeyDown={(event) => {
-                    const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-                    const to = index + (by ?? 0);
-                    if (!event.altKey || !by || !scene().key) return;
-                    event.preventDefault();
-                    if (to < 0 || to >= session.scenes().length) return;
-                    const names = event.currentTarget.parentElement!;
-                    session.select(index);
-                    session.move(scene(), to);
-                    names.querySelectorAll("button")[to]?.focus();
-                  }}
+                <i
+                  class={[
+                    "frame",
+                    {
+                      selected: session.selected() === index,
+                      moving: moving()?.id === scene().id,
+                    },
+                  ]}
                   style={{
-                    transform:
-                      moving()?.id === scene().id ? `translateX(${moving()!.by}px)` : undefined,
-                    left: `${scene().start * scale()}px`,
-                    width: `${(until(index) - scene().start) * scale()}px`,
+                    left: `${places()[index]?.x ?? 0}px`,
+                    width: `${places()[index]?.width ?? 0}px`,
                   }}
-                  onClick={() => {
-                    if (moved) return void (moved = false);
-                    session.select(index);
-                    session.pause();
-                    session.seek(scene().start + scene().overlap);
-                  }}
-                >
-                  <span>{scene().name}</span>
-                </button>
-              )}
-            </For>
-          </div>
-          <div class="strip" style={{ height: `${stripHeight}px` }} onPointerDown={scrub}>
-            <iframe name="strip" title="Film strip" src="/" tabindex="-1" />
-            <For each={session.scenes()} keyed={false}>
-              {(scene, index) => (
-                <>
-                  <Show when={index > 0}>
-                    <i class="cut" style={{ left: `${scene().start * scale()}px` }} />
-                  </Show>
-                  <Show when={scene().overlap > 0}>
-                    <svg
-                      class="transition"
-                      viewBox="0 0 1 1"
-                      preserveAspectRatio="none"
-                      aria-hidden="true"
-                      style={{
-                        left: `${scene().start * scale()}px`,
-                        width: `${scene().overlap * scale()}px`,
-                      }}
-                    >
-                      <path d="M0 0H1L0 1Z" />
-                    </svg>
-                  </Show>
-                  <Show when={session.selected() === index}>
-                    <i
-                      class="selection"
-                      style={{
-                        left: `${scene().start * scale()}px`,
-                        width: `${(until(index) - scene().start) * scale()}px`,
-                      }}
-                    />
-                  </Show>
-                  <Show when={scene().key !== undefined}>
-                    <i
-                      class="trim"
-                      title="Drag to change the length"
-                      style={{ left: `${until(index) * scale()}px` }}
-                      onPointerDown={(event) => trim(event, scene(), index)}
-                    />
-                  </Show>
-                </>
+                />
               )}
             </For>
           </div>
@@ -355,7 +428,7 @@ export function Timeline(props: { session: Session }) {
                 {(caption) => (
                   <button
                     type="button"
-                    title={caption.text}
+                    data-tip={caption.text}
                     style={{
                       left: `${caption.from * scale()}px`,
                       width: `${(caption.to - caption.from) * scale()}px`,
@@ -365,15 +438,15 @@ export function Timeline(props: { session: Session }) {
                       session.seek(Math.ceil(caption.from));
                     }}
                   >
-                    {caption.text}
+                    <span>{caption.text}</span>
                   </button>
                 )}
               </For>
             </div>
           </Show>
-          <For each={rows(session.sounds())}>
+          <For each={soundRows()}>
             {(row) => (
-              <div class="wave" style={{ height: `${waveHeight}px` }}>
+              <div class="wave" style={{ height: `${waveHeight}px` }} onPointerDown={scrub}>
                 <For each={row}>
                   {(sound) => (
                     <Wave sound={sound} fps={fps()} scale={scale()} from={from()} to={to()} />
@@ -382,13 +455,31 @@ export function Timeline(props: { session: Session }) {
               </div>
             )}
           </For>
-          <Show when={drop() !== undefined}>
-            <div class="drop" style={{ left: `${drop()! * scale()}px` }} />
+          <Show when={snapped() !== undefined}>
+            <i class="snap" style={{ left: `${snapped()! * scale()}px` }} />
           </Show>
-          <div class="playhead" style={{ left: `${(session.frame() + 0.5) * scale()}px` }} />
+          <Show when={hover() !== undefined && !moving()}>
+            <i class="ghost" style={{ transform: x(hover()!) }}>
+              <b>{clock(hover()!, fps())}</b>
+            </i>
+          </Show>
+          <i class="playhead" style={{ transform: x(session.frame()) }}>
+            <svg viewBox="0 0 13 16" width="13" height="16" aria-hidden="true">
+              <path d="M2.500 0h8A2.500 2.500 0 0 1 13 2.500v6a2.500 2.500 0 0 1-.800 1.800L6.500 16 .800 10.300A2.500 2.500 0 0 1 0 8.500v-6A2.500 2.500 0 0 1 2.500 0Z" />
+            </svg>
+          </i>
         </div>
       </div>
     </section>
+  );
+}
+
+function Head(props: { icon: IconName; name: string; height: number }) {
+  return (
+    <div class="head" style={{ height: `${props.height}px` }}>
+      <Icon name={props.icon} />
+      <span>{props.name}</span>
+    </div>
   );
 }
 
@@ -459,9 +550,17 @@ function Wave(props: { sound: SoundRun; fps: number; scale: number; from: number
     },
   );
   return (
-    <canvas
-      ref={canvas}
-      style={{ left: `${props.sound.from * props.scale + left()}px`, width: `${width()}px` }}
-    />
+    <div
+      class="clip"
+      style={{
+        left: `${props.sound.from * props.scale}px`,
+        width: `${props.sound.volumes.length * props.scale}px`,
+      }}
+    >
+      <canvas ref={canvas} style={{ left: `${left()}px`, width: `${width()}px` }} />
+      <Show when={props.sound.volumes.length * props.scale > 96}>
+        <span>{fileName(props.sound.src)}</span>
+      </Show>
+    </div>
   );
 }

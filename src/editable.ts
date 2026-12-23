@@ -1,7 +1,7 @@
 import { createMemo, createRoot, createSignal, flush, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { Scene } from "./components.tsx";
-import type { Transition } from "./transitions.ts";
+import { transitionOf, type Transition } from "./transitions.ts";
 import { layoutSeries } from "./time.ts";
 
 /** A value the editor can change: a plain default, or a default with limits or choices. */
@@ -27,8 +27,11 @@ export type Edits = {
 export type SceneEdits = {
   durationInFrames?: number;
   overlap?: number;
+  /** `none` is a plain cut. */
+  transition?: TransitionChoice;
   settings?: Record<string, unknown>;
 };
+export type TransitionChoice = { type: string; from?: string };
 
 export type EditableScene<S> = {
   durationInFrames: number;
@@ -60,11 +63,19 @@ export type SceneInfo = {
   initialDuration: number;
   overlap: number;
   initialOverlap: number;
-  hasTransition: boolean;
+  /** `custom` is one written in the code. */
+  transition: TransitionChoice;
+  initialTransition: TransitionChoice;
   settings: SettingInfo[];
 };
 
-type Source = { key: string; id: number; code: EditableScene<Settings>; scene: Scene };
+type Source = {
+  key: string;
+  id: number;
+  code: EditableScene<Settings>;
+  scene: Scene;
+  transition: () => Transition | undefined;
+};
 const sources = new WeakMap<
   readonly Scene[],
   { ordered: () => Source[]; read: () => Edits; write: (edits: Edits) => void }
@@ -99,10 +110,15 @@ export function editable<S extends Record<string, Settings>>(
       },
       // The first scene has nothing to take over from.
       get transition() {
-        return overlaps().get(self) ? self.code.transition : undefined;
+        return overlaps().get(self) ? self.transition() : undefined;
       },
       render: () => self.code.render(values),
     };
+    self.transition = shared(() => {
+      const chosen = read().scenes?.[key]?.transition;
+      if (chosen?.type === "none") return undefined;
+      return (chosen && transitionOf(chosen)) ?? self.code.transition;
+    });
     return self;
   });
   const saved = (source: Source, name: "durationInFrames" | "overlap") => {
@@ -118,7 +134,11 @@ export function editable<S extends Record<string, Settings>>(
     const result = new Map<Source, number>();
     let room = 0;
     for (const source of ordered()) {
-      const wanted = saved(source, "overlap") ?? source.code.overlap ?? 0;
+      const chosen = read().scenes?.[source.key]?.transition?.type;
+      const wanted =
+        chosen === "none"
+          ? 0
+          : (saved(source, "overlap") ?? source.code.overlap ?? (chosen ? newOverlap : 0));
       const overlap = Math.min(wanted, room, length(source));
       result.set(source, overlap);
       room = length(source) - overlap;
@@ -138,6 +158,14 @@ export function editable<S extends Record<string, Settings>>(
     },
   });
   return result;
+}
+
+/** Frames of a transition that is added to a plain cut. */
+const newOverlap = 15;
+function choiceOf(transition: Transition | undefined): TransitionChoice {
+  if (!transition) return { type: "none" };
+  const { type = "custom", from } = transition;
+  return from ? { type, from } : { type };
 }
 
 /** A memo that lives as long as the module. */
@@ -178,7 +206,8 @@ export function describeScenes(scenes: readonly Scene[]): SceneInfo[] {
         initialDuration: source?.code.durationInFrames ?? durationInFrames,
         overlap,
         initialOverlap: source?.code.overlap ?? overlap,
-        hasTransition: scene.transition !== undefined,
+        transition: choiceOf(scene.transition),
+        initialTransition: choiceOf(source ? source.code.transition : scene.transition),
         settings: Object.entries(source?.code.settings ?? {}).map(([name, setting]) =>
           describe(name, setting, saved?.[name]),
         ),

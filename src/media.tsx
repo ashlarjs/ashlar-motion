@@ -48,11 +48,11 @@ function useSound(props: SoundProps & { muted?: boolean }, optional: boolean) {
   audio.preload = "auto";
   onCleanup(() => audio.pause());
   createEffect(
-    () => ({ cue: cue(), playing: root.playing(), local: frame() }),
-    ({ cue, playing, local }) => {
+    () => ({ cue: cue(), playing: root.playing(), local: frame(), master: root.volume() }),
+    ({ cue, playing, local, master }) => {
       if (!cue || !playing) return void audio.pause();
       if (audio.src !== cue.src) audio.src = cue.src;
-      audio.volume = Math.min(1, cue.volume);
+      audio.volume = Math.min(1, cue.volume * master);
       audio.playbackRate = cue.playbackRate;
       const time = cue.trimStart + (local / fps) * cue.playbackRate;
       if (audio.duration <= time) return void audio.pause();

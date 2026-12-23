@@ -1,6 +1,13 @@
 export * from "./time.ts";
 export * from "./easing.ts";
-export * from "./transitions.ts";
+export {
+  fade,
+  push,
+  slide,
+  wipe,
+  zoom,
+  type Transition,
+} from "./transitions.ts";
 export * from "./captions.ts";
 export * from "./captions-view.tsx";
 export * from "./timeline.ts";

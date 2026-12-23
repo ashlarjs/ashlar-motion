@@ -1,14 +1,36 @@
-import { createSignal, onSettled, Show } from "solid-js";
+import { onSettled } from "solid-js";
 import { render } from "@solidjs/web";
+import { Browser } from "./browser.tsx";
 import { ExportDialog } from "./export.tsx";
-import { Icon } from "./icon.tsx";
 import { Inspector } from "./inspector.tsx";
+import { IconButton, Popup, Tips } from "./parts.tsx";
 import { createSession, type Session } from "./session.ts";
 import { Timeline } from "./timeline.tsx";
+import { Viewer } from "./viewer.tsx";
 import "./style.css";
 
 const session = createSession();
 (window as Window & { __ashlarMotionEditor?: Session["host"] }).__ashlarMotionEditor = session.host;
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+const undoKeys = mac ? "⌘ Z" : "Ctrl Z";
+const redoKeys = mac ? "⇧ ⌘ Z" : "Ctrl Shift Z";
+
+const shortcuts = [
+  ["Play or pause", "Space"],
+  ["One frame back or forward", "← →"],
+  ["Ten frames", "⇧ ← →"],
+  ["Previous or next scene", "↑ ↓"],
+  ["Start or end", "Home End"],
+  ["Loop", "L"],
+  ["Mute", "M"],
+  ["Safe areas", "G"],
+  ["Full screen", "F"],
+  ["Zoom the timeline", "+ −"],
+  ["Fit the timeline", "0"],
+  ["Move the focused scene", mac ? "⌥ ← →" : "Alt ← →"],
+  ["Undo", undoKeys],
+  ["Redo", redoKeys],
+] as const;
 
 function keys(event: KeyboardEvent) {
   const target = event.target as HTMLElement;
@@ -17,12 +39,22 @@ function keys(event: KeyboardEvent) {
     event.preventDefault();
     return event.shiftKey ? session.redo() : session.undo();
   }
-  if (event.metaKey || event.ctrlKey || event.altKey || typing) return;
-  if (target.closest("dialog") || target.matches("input[type=range]")) return;
+  if (event.metaKey || event.ctrlKey || event.altKey || typing || event.defaultPrevented) return;
+  if (target.closest("dialog, [popover]")) return;
+  const slider = target.matches("input[type=range]");
   const distance = event.shiftKey ? 10 : 1;
-  if (event.key === " " && !target.closest("button, input")) session.toggle();
+  const press = (name: string) =>
+    document.querySelector<HTMLButtonElement>(`[data-command=${name}] button`)?.click();
+  if (event.key === " " && !target.closest("button, input[type=checkbox]")) session.toggle();
+  else if (event.key.toLowerCase() === "l") session.toggleLoop();
+  else if (event.key.toLowerCase() === "m") session.toggleMuted();
+  else if (event.key.toLowerCase() === "g") press("guides");
+  else if (event.key.toLowerCase() === "f") press("fullscreen");
+  else if (slider) return;
   else if (event.key === "ArrowLeft") session.step(-distance);
   else if (event.key === "ArrowRight") session.step(distance);
+  else if (event.key === "ArrowUp") session.jump(-1);
+  else if (event.key === "ArrowDown") session.jump(1);
   else if (event.key === "Home") session.step(-Infinity);
   else if (event.key === "End") session.step(Number.MAX_SAFE_INTEGER);
   else return;
@@ -30,7 +62,7 @@ function keys(event: KeyboardEvent) {
 }
 
 function Editor(props: { name: string; editable: boolean }) {
-  let dialog!: HTMLDialogElement;
+  let openExport!: () => void;
   const status = () =>
     ({ saved: "Saved", saving: "Saving", failed: "Not saved. Is the editor still running?" })[
       session.saving()
@@ -50,81 +82,59 @@ function Editor(props: { name: string; editable: boolean }) {
     <>
       <header>
         <h1>{props.name}</h1>
-        <Show when={session.config()}>
-          {(config) => (
-            <p class="quiet">{`${config().width} × ${config().height}, ${config().fps} fps`}</p>
-          )}
-        </Show>
-        <span class="space" />
         <p class="quiet" role="status">
           {props.editable ? status() : ""}
         </p>
-        <button
-          type="button"
-          class="icon"
-          aria-label="Undo"
-          title="Undo"
+        <span class="space" />
+        <IconButton
+          icon="undo"
+          label="Undo"
+          keys={undoKeys}
           disabled={session.steps().undo === 0}
           onClick={session.undo}
-        >
-          <Icon name="undo" />
-        </button>
-        <button
-          type="button"
-          class="icon"
-          aria-label="Redo"
-          title="Redo"
+        />
+        <IconButton
+          icon="redo"
+          label="Redo"
+          keys={redoKeys}
           disabled={session.steps().redo === 0}
           onClick={session.redo}
+        />
+        <Popup
+          label="Keyboard shortcuts"
+          class="shortcuts"
+          trigger={(open) => (
+            <IconButton icon="keyboard" label="Keyboard shortcuts" onClick={open} />
+          )}
         >
-          <Icon name="redo" />
-        </button>
-        <button type="button" class="primary" onClick={() => dialog.showModal()}>
+          {() => (
+            <dl>
+              {shortcuts.map(([name, keys]) => (
+                <div>
+                  <dt>{name}</dt>
+                  <dd>
+                    {keys.split(" ").map((key) => (
+                      <kbd>{key}</kbd>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </Popup>
+        <button type="button" class="primary" onClick={() => openExport()}>
           Export
         </button>
       </header>
       <main>
-        <Stage />
+        <Browser session={session} />
+        <Viewer session={session} />
         <Inspector session={session} editable={props.editable} />
       </main>
       <Timeline session={session} />
-      <ExportDialog session={session} ref={(element) => (dialog = element)} />
+      <ExportDialog session={session} ref={(open) => (openExport = open)} />
+      <Tips />
     </>
-  );
-}
-
-/** The video at its real size, scaled down to fit. */
-function Stage() {
-  const [room, setRoom] = createSignal({ width: 0, height: 0 });
-  let area!: HTMLElement;
-  onSettled(() => {
-    const observer = new ResizeObserver(() =>
-      setRoom({ width: area.clientWidth - 48, height: area.clientHeight - 48 }),
-    );
-    observer.observe(area);
-    return () => observer.disconnect();
-  });
-  const size = () => session.config() ?? { width: 1280, height: 720 };
-  const scale = () => Math.min(room().width / size().width, room().height / size().height);
-  return (
-    <section class="stage" ref={area} aria-label="Video">
-      <div
-        style={{ width: `${size().width * scale()}px`, height: `${size().height * scale()}px` }}
-        onClick={() => session.toggle()}
-      >
-        <iframe
-          name="stage"
-          title="Video"
-          src="/"
-          tabindex="-1"
-          style={{
-            width: `${size().width}px`,
-            height: `${size().height}px`,
-            transform: `scale(${Math.max(0, scale())})`,
-          }}
-        />
-      </div>
-    </section>
   );
 }
 

@@ -13,7 +13,7 @@ export type Tracks = {
   sounds: Set<() => SoundCue | null>;
   captions: Set<() => { anchor: number; caption: Caption } | null>;
 };
-type Root = { frame: Accessor<number>; playing: Accessor<boolean>; tracks?: Tracks };
+type Root = { frame: Accessor<number>; playing: Accessor<boolean>; volume: Accessor<number>; tracks?: Tracks };
 const Root = createContext<Root>();
 const Frozen = createContext(false);
 /** Composition-wide clock state, for media that must follow it. */
@@ -29,6 +29,8 @@ export function Composition(props: {
   config: VideoConfig;
   /** Whether a player is running. Sounds stay silent without it. */
   playing?: Accessor<boolean>;
+  /** Turns all sounds down in a player. It does not change a render. */
+  volume?: Accessor<number>;
   tracks?: Tracks;
   children: JSX.Element;
 }) {
@@ -37,6 +39,7 @@ export function Composition(props: {
       value={{
         frame: () => props.frame(),
         playing: () => props.playing?.() ?? false,
+        volume: () => props.volume?.() ?? 1,
         tracks: props.tracks,
       }}
     >

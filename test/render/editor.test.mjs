@@ -59,7 +59,7 @@ const rect = (selector, index = 0) =>
     selector,
     index,
   );
-const frame = () => page.run(() => Number(/\d+$/.exec(document.querySelector(".transport p:nth-of-type(3)").textContent)[0]));
+const frame = () => page.run(() => Number(document.querySelector("[data-frame]").dataset.frame));
 const fill = (label, value) =>
   page.run(
     (label, value) => {
@@ -86,7 +86,7 @@ test("shows scenes, captions and sound on one time scale", async () => {
   assert.deepEqual(sounds, [4]);
   const third = await rect(".wave canvas", 2);
   assert.ok(Math.abs(third.left - lanes.left - (20 / 35) * lanes.width) < 1);
-  const tiles = await page.run(() => frames.strip.document.body.children.length);
+  const tiles = await page.run(() => frames.strip.document.querySelectorAll("[data-picture]").length);
   assert.ok(tiles > 5);
 });
 
@@ -168,7 +168,7 @@ test("scenes move by dragging their name and with the keyboard", async () => {
   await settled();
   assert.deepEqual((await saved()).order, ["ending", "opening"]);
   // The scene that is first now has no transition, so both play in full.
-  assert.equal(await page.run(() => document.querySelector(".transport p:nth-of-type(2)").textContent), "00:05.00");
+  assert.equal(await page.run(() => document.querySelector("[data-length]").textContent), "0:05.00");
   assert.equal(
     await page.run(() => document.querySelector(".names [aria-pressed=true]").textContent),
     "Opening",
@@ -188,7 +188,7 @@ test("zooms around the playhead, draws only what is visible, and fits again", as
   await key("Home", "Home");
   await key("ArrowRight", "ArrowRight");
   const playhead = async () => (await rect(".playhead")).left;
-  const tiles = () => page.run(() => frames.strip.document.body.children.length);
+  const tiles = () => page.run(() => frames.strip.document.querySelectorAll("[data-picture]").length);
   const fitted = await rect(".lanes");
   const at = await playhead();
   const press = (label) => page.run((l) => document.querySelector(`[aria-label="${l}"]`).click(), label);
@@ -198,12 +198,64 @@ test("zooms around the playhead, draws only what is visible, and fits again", as
   const zoomed = await rect(".lanes");
   assert.ok(Math.abs(zoomed.width - 32 * 45) < 1, "stops at the closest zoom");
   assert.ok((await playhead()) >= fitted.left - 1 && Math.abs((await playhead()) - at) < 40);
-  assert.ok((await tiles()) * 136 < 1280 + 4 * 512);
+  assert.ok((await tiles()) * 100 < 1280 + 4 * 512);
   await key("End", "End");
   assert.ok((await playhead()) < 1280, "the timeline follows the playhead");
   await press("Zoom out");
   await press("Zoom out");
   assert.ok(Math.abs((await rect(".lanes")).width - fitted.width) < 1);
+});
+
+test("a transition can be chosen, turned, removed, and reset with its scene", async () => {
+  const before = await saved();
+  const pick = (name) =>
+    page.run((name) => {
+      const options = [...document.querySelectorAll(".transitions button")];
+      options.find((option) => option.textContent.endsWith(name)).click();
+    }, name);
+  const styles = () =>
+    page.run(() => [...frames.stage.document.querySelectorAll("[style*=translate]")].length);
+  await page.run(() => document.querySelectorAll(".names button")[1].click());
+  await pick("Slide");
+  await page.run(() => document.querySelector('[aria-label="From the top"]').click());
+  await key("ArrowLeft", "ArrowLeft");
+  assert.ok((await styles()) > 0, "the scene moves in");
+  await settled();
+  assert.deepEqual((await saved()).scenes.ending.transition, { type: "slide", from: "top" });
+  await pick("Cut");
+  await settled();
+  assert.deepEqual((await saved()).scenes.ending.transition, { type: "none" });
+  assert.equal(await page.run(() => document.querySelector("[data-length]").textContent), "0:05.00");
+  await page.run(() => document.querySelector("aside .title button").click());
+  await settled();
+  assert.deepEqual(await saved(), before);
+});
+
+test("scenes move by dragging them in the list", async () => {
+  const before = await saved();
+  const row = await rect(".row", 0);
+  await mouse("mousePressed", row.right - 20, row.top + 20);
+  await mouse("mouseMoved", row.right - 20, row.top + 20 + row.height);
+  await mouse("mouseReleased", row.right - 20, row.top + 20 + row.height);
+  assert.deepEqual(await order(), ["Ending", "Opening"]);
+  await page.run(() => document.querySelector("header [aria-label=Undo]").click());
+  assert.deepEqual(await order(), ["Opening", "Ending"]);
+  await settled();
+  assert.deepEqual(await saved(), before);
+});
+
+test("playback stops at the end when loop is off, and starts again from there", async () => {
+  const press = (label) => page.run((l) => document.querySelector(`[aria-label="${l}"]`).click(), label);
+  await press("Loop");
+  await key("End", "End");
+  await key("ArrowLeft", "ArrowLeft");
+  await press("Play");
+  await until(() => document.querySelector(".play").getAttribute("aria-label") === "Play");
+  assert.equal(await frame(), 44);
+  await press("Play");
+  await until(() => Number(document.querySelector("[data-frame]").dataset.frame) < 20);
+  await press("Pause");
+  await press("Loop");
 });
 
 test("exports the edited video", async () => {

@@ -1,6 +1,6 @@
 import { createSignal, flush } from "solid-js";
-import type { EditorHost, EditorStage, EditorStrip, TimedCaption } from "../src/editor-stage.tsx";
-import type { Edits, SceneInfo } from "../src/editable.ts";
+import type { EditorHost, EditorStage, EditorPictures, TimedCaption } from "../src/editor-stage.tsx";
+import type { Edits, SceneInfo, TransitionChoice } from "../src/editable.ts";
 import type { VideoConfig } from "../src/time.ts";
 import { joinCues, type SoundRun } from "../renderer/sounds.mjs";
 
@@ -21,7 +21,10 @@ export function createSession() {
   const [steps, setSteps] = createSignal({ undo: 0, redo: 0 });
 
   let stage: EditorStage | undefined;
-  let strip: EditorStrip | undefined;
+  const pictures = new Map<string, EditorPictures>();
+  const [loop, setLoop] = createSignal(true);
+  const [muted, setMuted] = createSignal(false);
+  let pictureTimer: ReturnType<typeof setTimeout> | undefined;
   let edits: Edits = {};
   let position = 0;
   let past: Edits[] = [];
@@ -42,7 +45,7 @@ export function createSession() {
     readTimer = setTimeout(readTracks, 250);
   }
   async function readTracks() {
-    const tracks = await strip?.tracks();
+    const tracks = await pictures.get("strip")?.tracks();
     if (!tracks) return;
     setSounds(joinCues(tracks.sounds));
     setCaptions(tracks.captions.sort((a, b) => a.from - b.from));
@@ -64,7 +67,11 @@ export function createSession() {
   function apply(next: Edits) {
     edits = next;
     stage?.apply(edits);
-    strip?.apply(edits);
+    // The small pictures cost more than the video, so they follow a moment later.
+    pictureTimer ??= setTimeout(() => {
+      pictureTimer = undefined;
+      for (const view of pictures.values()) view.apply(edits);
+    }, 90);
     refresh();
     // A shorter video may end before the playhead.
     seek(position);
@@ -109,6 +116,8 @@ export function createSession() {
       }
       const at = position;
       queueMicrotask(() => {
+        stage!.setLoop(loop());
+        stage!.setVolume(muted() ? 0 : 1);
         refresh();
         seek(at);
       });
@@ -120,20 +129,21 @@ export function createSession() {
         playing: (value) => void setPlaying(value),
       };
     },
-    strip(next) {
-      strip = next;
-      if (dirty) strip.apply(edits);
+    pictures(name, next) {
+      pictures.set(name, next);
+      if (dirty) next.apply(edits);
       queueMicrotask(() => {
-        stripReady.forEach((ready) => ready(next));
+        ready.forEach((listener) => listener(name));
+        if (name !== "strip") return;
         clearTimeout(readTimer);
         readTimer = setTimeout(readTracks, 50);
       });
     },
   };
-  const stripReady = new Set<(strip: EditorStrip) => void>();
+  const ready = new Set<(name: string) => void>();
 
   return {
-    ...{ host, config, scenes, frame, playing, selected, saving, sounds, captions, steps },
+    ...{ host, config, scenes, frame, playing, selected, saving, sounds, captions, steps, loop, muted },
     select(index: number) {
       const scene = scenes()[index];
       if (scene) setSelectedId(scene.id);
@@ -143,6 +153,18 @@ export function createSession() {
       stage?.pause();
       seek(position + frames);
     },
+    /** Select a scene and show it, past its transition. */
+    open(index: number) {
+      const scene = scenes()[index];
+      if (!scene) return;
+      setSelectedId(scene.id);
+      stage?.pause();
+      seek(scene.start + scene.overlap);
+    },
+    /** Go to the scene before or after the selected one. */
+    jump(by: number) {
+      this.open(Math.max(0, Math.min(scenes().length - 1, selected() + by)));
+    },
     toggle: () => stage?.toggle(),
     pause: () => stage?.pause(),
     save,
@@ -150,12 +172,24 @@ export function createSession() {
     commit: () => void (group = { key: "", time: 0 }),
     undo: () => travel(past, future),
     redo: () => travel(future, past),
-    onStrip(ready: (strip: EditorStrip) => void) {
-      stripReady.add(ready);
-      if (strip) ready(strip);
-      return () => void stripReady.delete(ready);
+    /** Called with the name of each picture page when it is ready to draw. */
+    onPictures(listener: (name: string) => void) {
+      ready.add(listener);
+      return () => void ready.delete(listener);
     },
-    resizeStrip: (size: Parameters<EditorStrip["resize"]>[0]) => strip?.resize(size),
+    draw: (name: string, list: Parameters<EditorPictures["draw"]>[0]) =>
+      pictures.get(name)?.draw(list),
+    closePictures: (name: string) => void pictures.delete(name),
+    toggleLoop() {
+      const next = !loop();
+      setLoop(next);
+      stage?.setLoop(next);
+    },
+    toggleMuted() {
+      const next = !muted();
+      setMuted(next);
+      stage?.setVolume(next ? 0 : 1);
+    },
     setSetting(scene: SceneInfo, key: string, value: Value, initial: Value) {
       change(`${scene.key}.${key}`, (draft) => {
         const settings = (sceneEdits(draft, scene).settings ??= {});
@@ -170,6 +204,20 @@ export function createSession() {
         if (value === initial) delete edit[key];
         else edit[key] = value;
       });
+    },
+    setTransition(scene: SceneInfo, choice: TransitionChoice) {
+      change(`${scene.key}:transition`, (draft) => {
+        const edit = sceneEdits(draft, scene);
+        const { type, from } = scene.initialTransition;
+        if (choice.type === type && choice.from === from) delete edit.transition;
+        else edit.transition = choice;
+        if (choice.type === "none") delete edit.overlap;
+      });
+    },
+    /** Back to how the code has it. Its place in the order stays. */
+    resetScene(scene: SceneInfo) {
+      change("", (draft) => void delete draft.scenes?.[scene.key!]);
+      group = { key: "", time: 0 };
     },
     /** Put a scene at another place in the order. */
     move(scene: SceneInfo, to: number) {

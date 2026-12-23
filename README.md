@@ -101,7 +101,7 @@ The transitions are `fade`, `slide`, `push`, `wipe` and `zoom`. `slide`, `push` 
 pnpm exec ashlar-motion edit path/to/video
 ```
 
-This opens a video folder in an editor, on your computer only. You can scrub through the film strip, reorder scenes by dragging their names, change a scene's length and settings, and export. Zoom the timeline with + and -, or a pinch. A scene that becomes the first one has no transition. Declare what the editor may change with `editable`, and put an `edits.json` file containing `{}` next to `index.html`:
+This opens a video folder in an editor, on your computer only. You can scrub through the timeline, reorder scenes by dragging them, change a scene's length, transition and settings, and export. Zoom the timeline with + and -, or a pinch. The keyboard button lists all shortcuts. A scene that becomes the first one has no transition. Declare what the editor may change with `editable`, and put an `edits.json` file containing `{}` next to `index.html`:
 
 ```tsx
 import edits from "./edits.json"

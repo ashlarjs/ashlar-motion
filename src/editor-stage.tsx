@@ -12,7 +12,7 @@ import type { Video } from "./video.tsx";
 /** How the video page, in a frame of the editor, talks to the editor around it. */
 export type EditorHost = {
   stage(stage: EditorStage): { frame(frame: number): void; playing(playing: boolean): void };
-  strip(strip: EditorStrip): void;
+  pictures(name: string, pictures: EditorPictures): void;
 };
 export type EditorStage = {
   config(): VideoConfig;
@@ -22,12 +22,23 @@ export type EditorStage = {
   seek(frame: number): void;
   toggle(): void;
   pause(): void;
+  setLoop(loop: boolean): void;
+  setVolume(volume: number): void;
 };
-/** `from` and `to` are the part to draw, in pixels: a long video has too many frames for all. */
-export type StripSize = { height: number; pixelsPerFrame: number; from: number; to: number };
-export type EditorStrip = {
+/** One frame of the video at a place in the page, cut off at `width`. */
+export type Picture = {
+  id: string;
+  frame: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Move there instead of jumping. */
+  glide?: boolean;
+};
+export type EditorPictures = {
   apply(edits: Edits): void;
-  resize(size: StripSize): void;
+  draw(pictures: Picture[]): void;
   /** Sounds and captions in every frame, or null when a newer call replaced this one. */
   tracks(): Promise<{ sounds: SoundCue[][]; captions: TimedCaption[] } | null>;
 };
@@ -45,7 +56,9 @@ export function editorHost(): EditorHost | undefined {
 
 export function openInEditor(video: Video, host: EditorHost, element: HTMLElement) {
   document.documentElement.style.overflow = "hidden";
-  return window.name === "strip" ? openStrip(video, host, element) : openStage(video, host, element);
+  return window.name === "stage"
+    ? openStage(video, host, element)
+    : openPictures(video, host, element);
 }
 
 const size = ({ width, height }: VideoConfig) => ({
@@ -58,6 +71,7 @@ const size = ({ width, height }: VideoConfig) => ({
 function openStage({ config, scene, scenes = [] }: Video, host: EditorHost, element: HTMLElement) {
   const timeline = createTimeline(config);
   const player = createPlayer(timeline);
+  const [volume, setVolume] = createSignal(1);
   const link = host.stage({
     config: () => untrack(() => ({ ...config })),
     scenes: () => describeScenes(scenes),
@@ -66,13 +80,20 @@ function openStage({ config, scene, scenes = [] }: Video, host: EditorHost, elem
     seek: (frame) => player.seekFrame(frame),
     toggle: player.toggle,
     pause: player.pause,
+    setLoop: player.setLoop,
+    setVolume: (value) => void setVolume(value),
   });
   return render(() => {
     createEffect(timeline.frame, (frame) => link.frame(frame));
     createEffect(player.playing, (playing) => link.playing(playing));
     return (
       <div style={size(config)}>
-        <Composition config={config} frame={timeline.frame} playing={player.playing}>
+        <Composition
+          config={config}
+          frame={timeline.frame}
+          playing={player.playing}
+          volume={volume}
+        >
           {scene()}
         </Composition>
       </div>
@@ -80,45 +101,52 @@ function openStage({ config, scene, scenes = [] }: Video, host: EditorHost, elem
   }, element);
 }
 
-/** The film strip: the video itself, drawn small at many frames, so it follows every edit. */
-function openStrip({ config, scene, scenes = [] }: Video, host: EditorHost, element: HTMLElement) {
-  const [strip, setStrip] = createSignal<StripSize>({
-    ...{ height: 0, pixelsPerFrame: 0, from: 0, to: 0 },
-  });
-  const scale = () => strip().height / config.height;
-  // Whole pixels, so no gap shows between two pictures.
-  const tile = () => Math.round(config.width * scale());
-  const tiles = () => {
-    const width = Math.min(strip().to, config.durationInFrames * strip().pixelsPerFrame);
-    if (!(tile() > 0) || width <= 0) return [];
-    const first = Math.floor(Math.max(0, strip().from) / tile());
-    return Array.from({ length: Math.ceil(width / tile()) - first }, (_, i) => first + i);
-  };
+/** Small live pictures of the video, so film strips and thumbnails follow every edit. */
+function openPictures(
+  { config, scene, scenes = [] }: Video,
+  host: EditorHost,
+  element: HTMLElement,
+) {
+  const [pictures, setPictures] = createSignal<Picture[]>([]);
+  // Only the pictures should cover the editor below this page.
+  for (const part of [document.documentElement, document.body]) {
+    part.style.setProperty("background", "transparent", "important");
+    part.style.colorScheme = "dark";
+  }
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
   let latest = 0;
   const dispose = render(
     () => (
-      <For each={tiles()}>
-        {(i) => (
+      <For each={pictures()} keyed={(picture) => picture.id}>
+        {(picture) => (
           <div
+            data-picture
             style={{
               position: "absolute",
-              left: `${i * tile()}px`,
+              left: "0",
               top: "0",
-              width: `${tile()}px`,
-              height: `${strip().height}px`,
+              transform: `translate(${picture().x}px, ${picture().y}px)`,
+              transition: picture().glide && !still.matches
+                ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)"
+                : undefined,
+              width: `${picture().width}px`,
+              height: `${picture().height}px`,
               overflow: "hidden",
+              // The one being dragged goes over the others.
+              "z-index": picture().glide === false ? "1" : undefined,
             }}
           >
             <div
-              style={{ ...size(config), transform: `scale(${scale()})`, "transform-origin": "0 0" }}
+              style={{
+                ...size(config),
+                transform: `scale(${picture().height / config.height})`,
+                "transform-origin": "0 0",
+              }}
             >
               <Composition
                 config={config}
                 frame={() =>
-                  Math.min(
-                    config.durationInFrames - 1,
-                    Math.floor(((i + 0.5) * tile()) / strip().pixelsPerFrame),
-                  )
+                  Math.max(0, Math.min(config.durationInFrames - 1, Math.floor(picture().frame)))
                 }
               >
                 {scene()}
@@ -172,10 +200,10 @@ function openStrip({ config, scene, scenes = [] }: Video, host: EditorHost, elem
       hidden.remove();
     }
   }
-  host.strip({
+  host.pictures(window.name, {
     apply: (edits) => applyEdits(scenes, edits),
-    resize(next) {
-      setStrip(next);
+    draw(next) {
+      setPictures(next);
       flush();
     },
     tracks,
