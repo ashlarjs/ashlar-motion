@@ -1,6 +1,6 @@
 {
   "name": "@ashlarjs/motion",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Make videos with SolidJS 2, and render them with Node and Chrome",
   "keywords": [
     "video",
